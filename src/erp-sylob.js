@@ -138,7 +138,8 @@ const REGLES_ETAT = [
   [/factur/, 3], [/livr|expedi/, 2], [/produc|lanc|en cours|fabric/, 1], [/sais|cree|enregistr|valid|confirm|attente|ferme/, 0],
 ];
 const classerEtat = v => { const t = sansAccent(v), r = REGLES_ETAT.find(([m]) => m.test(t)); return t && r ? r[1] : null; };
-// La requête peut aussi donner trois colonnes : production (Vrai ou Faux), livraison et facturation
+// La requête peut aussi donner trois colonnes : production (Vrai : terminée), livraison et facturation.
+// Le début de la production vient de ProductionLancee si la requête la donne, sinon de RevueCommande.
 const ETATS_SEPARES = ['EtatProduction', 'EtatLivraison', 'EtatFacturation'];
 // 0 : pas commencé, 1 : en partie, 2 : terminé, null : valeur inconnue
 const REGLES_AVANCEMENT = [[/partiel|cours/, 1], [/^$|^non|^pas|faux|aucun/, 0], [/termin|total|complet|sold|vrai/, 2], [/commenc/, 1]];
@@ -146,10 +147,11 @@ const avancement = v => REGLES_AVANCEMENT.find(([m]) => m.test(sansAccent(v)))?.
 function etatLigne(l) {
   if (l.Etat || !ETATS_SEPARES.some(e => e in l)) return { etat: String(l.Etat ?? ''), st: classerEtat(l.Etat) };
   const [production, livraison, facturation] = ETATS_SEPARES.map(e => avancement(l[e]));
-  const etat = `Production : ${l.EtatProduction || '-'}, livraison : ${l.EtatLivraison || '-'}, facturation : ${l.EtatFacturation || '-'}`;
-  if ([production, livraison, facturation].includes(null)) return { etat, st: null };
+  const lancee = avancement(l.ProductionLancee ?? l.RevueCommande);
+  const etat = `${'ProductionLancee' in l ? 'Production lancée : ' + (l.ProductionLancee || '-') : 'Revue : ' + (l.RevueCommande || '-')}, production terminée : ${l.EtatProduction || '-'}, livraison : ${l.EtatLivraison || '-'}, facturation : ${l.EtatFacturation || '-'}`;
+  if ([lancee, production, livraison, facturation].includes(null)) return { etat, st: null };
   // Une ligne facturée avant d'être livrée reste affichée selon sa livraison
-  return { etat, st: livraison === 2 ? (facturation === 2 ? 3 : 2) : livraison || production ? 1 : 0 };
+  return { etat, st: livraison === 2 ? (facturation === 2 ? 3 : 2) : livraison || production || lancee ? 1 : 0 };
 }
 const nombreSylob = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[\s\u00a0\u202f]/g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 function dateSylob(v) {

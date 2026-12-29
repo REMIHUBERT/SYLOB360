@@ -24,6 +24,10 @@ test('format réel de Sylob, lignes emballées', () => {
     assert.deepEqual([o.id, o.st, o.total, o.due, o.lignes[0].n], ['CC00001', 2, 31800, '2026-07-24', '3']);
   }
 });
+test('début de production : ProductionLancee, sinon RevueCommande', () => {
+  const l = x => etatLigne({ EtatProduction: 'Faux', EtatLivraison: 'Non commencée', EtatFacturation: 'Non commencée', ...x }).st;
+  assert.deepEqual([l({ RevueCommande: 'Faux' }), l({ RevueCommande: 'Vrai' }), l({ RevueCommande: 'Vrai', ProductionLancee: 'Faux' }), l({ RevueCommande: 'Faux', ProductionLancee: 'Vrai' })], [0, 1, 0, 1]);
+});
 test('étape selon production, livraison et facturation', () => {
   for (const [p, l, f, st] of [['Faux', 'Non commencée', 'Non commencée', 0], ['Vrai', 'Non commencée', 'Non commencée', 1], ['Faux', 'En cours', 'Non commencée', 1], ['Faux', 'Partiellement terminée', '', 1], ['Vrai', 'Terminée', 'En cours', 2], ['Vrai', 'Terminée', 'Terminée', 3], ['Faux', 'Non commencée', 'Terminée', 0], ['Faux', 'Zzz', 'Terminée', null]])
     assert.equal(etatLigne({ EtatProduction: p, EtatLivraison: l, EtatFacturation: f }).st, st, [p, l, f].join());
