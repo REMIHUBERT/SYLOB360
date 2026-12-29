@@ -21,6 +21,8 @@ Aucun code d'accès ni clé d'API ne doit figurer dans ce dépôt.
 
 Relier le dépôt : **Workers & Pages**, **Create application**, **GitHub**. Nom `espace-client`, commande de build `npm test`, commande de déploiement `npx wrangler deploy`. Si un test échoue, rien n'est mis en ligne.
 
+Si l'application existe déjà dans Cloudflare : **Settings**, **Builds**, **Connect**, avec la branche de production `main` et les mêmes commandes. Relier le dépôt ne lance pas de mise en ligne : c'est l'envoi suivant sur `main` qui la déclenche.
+
 ## Code
 - `src/erp-fictif.js` : connecteur ERP, à remplacer par le vrai.
 - `src/erp-sylob.js` : lecture de Sylob, utilisée par le test de liaison.
