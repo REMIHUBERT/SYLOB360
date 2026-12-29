@@ -1,5 +1,9 @@
 # Versions
 
+## 1.2.1
+- Les espaces collés par erreur autour des réglages Sylob sont ignorés.
+- En cas de refus, le test de liaison dit lequel des deux services refuse, MyForterro ou Sylob, et pourquoi.
+
 ## 1.2.0
 - Affichage des commandes Sylob, en lecture seule, avec retour possible aux données fictives (volet ERP, onglet Liaison).
 - Sylob est relu au plus toutes les 10 secondes. S'il ne répond pas, les dernières commandes lues restent affichées.
