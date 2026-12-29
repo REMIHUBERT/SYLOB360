@@ -71,7 +71,17 @@ function lignesSylob(d) {
   for (const v of Object.values(d)) if (v && typeof v === 'object') { const l = lignesSylob(v); if (l.length) return l; }
   return [];
 }
-const propre = l => Object.fromEntries(Object.entries(l).map(([k, v]) => [k.replace(/^[@$_]+/, ''), v]));
+// Sylob emballe chaque ligne : { "ligneResultatWS": { … } }
+const deballer = l => {
+  if (!l || typeof l !== 'object') return [];
+  const v = Object.values(l);
+  return v.length === 1 && v[0] && typeof v[0] === 'object' ? [v[0]].flat().flatMap(deballer) : [l];
+};
+const propre = l => {
+  const o = Object.fromEntries(Object.entries(l).map(([k, v]) => [k.replace(/^[@$_]+/, ''), v && typeof v === 'object' ? '' : v]));
+  if ('LigneCommande' in o && !('NumeroLigne' in o)) o.NumeroLigne = o.LigneCommande;
+  return o;
+};
 
 async function requeteSylob(env, code) {
   if (!/^[\w-]+$/.test(code)) throw new Refus('Le code de requête ne doit contenir que des lettres, chiffres, tirets et soulignés.');
@@ -88,7 +98,7 @@ async function requeteSylob(env, code) {
     if (r.status === 403) throw new Refus('Accès interdit (code 403). L’application doit avoir un rôle qui permet d’exécuter la requête. Si c’est le cas, vérifiez aussi la licence API.', 502);
     if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). Vérifiez le code de la requête.`, 502);
     let d; try { d = await r.json(); } catch { throw new Refus('La réponse de Sylob n’est pas au format attendu (JSON).', 502); }
-    lignes.push(...lignesSylob(d).map(propre));
+    lignes.push(...lignesSylob(d).flatMap(deballer).map(propre));
     page = r.headers.get('paging-token'); suite = r.headers.get('paging-status') === 'IN_PROGRESS' && !!page;
     if (!suite) break;
   }
@@ -109,8 +119,8 @@ async function testerSylob(env) {
       const recues = [...new Set(lignes.flatMap(Object.keys))];
       tests[nom] = {
         nombre: lignes.length, suite, recues,
-        manquantes: lignes.length ? COLONNES[nom].filter(c => !recues.includes(c)) : [],
-        etats: nom === 'commandes' ? [...new Set(lignes.map(l => String(l.Etat ?? '')).filter(Boolean))].slice(0, 20).map(e => [e, classerEtat(e)]) : undefined,
+        manquantes: lignes.length ? COLONNES[nom].filter(c => !recues.includes(c) && !(c === 'Etat' && ETATS_SEPARES.every(e => recues.includes(e)))) : [],
+        etats: nom === 'commandes' ? [...new Map(lignes.map(etatLigne).filter(e => e.etat).map(e => [e.etat, e.st]))].slice(0, 20) : undefined,
         exemple: lignes[0],
       };
     } catch (e) { if (!(e instanceof Refus)) throw e; tests[nom] = { erreur: e.message }; }
@@ -128,6 +138,19 @@ const REGLES_ETAT = [
   [/factur/, 3], [/livr|expedi/, 2], [/produc|lanc|en cours|fabric/, 1], [/sais|cree|enregistr|valid|confirm|attente|ferme/, 0],
 ];
 const classerEtat = v => { const t = sansAccent(v), r = REGLES_ETAT.find(([m]) => m.test(t)); return t && r ? r[1] : null; };
+// La requête peut aussi donner trois colonnes : production (Vrai ou Faux), livraison et facturation
+const ETATS_SEPARES = ['EtatProduction', 'EtatLivraison', 'EtatFacturation'];
+// 0 : pas commencé, 1 : en partie, 2 : terminé, null : valeur inconnue
+const REGLES_AVANCEMENT = [[/partiel|cours/, 1], [/^$|^non|^pas|faux|aucun/, 0], [/termin|total|complet|sold|vrai/, 2], [/commenc/, 1]];
+const avancement = v => REGLES_AVANCEMENT.find(([m]) => m.test(sansAccent(v)))?.[1] ?? null;
+function etatLigne(l) {
+  if (l.Etat || !ETATS_SEPARES.some(e => e in l)) return { etat: String(l.Etat ?? ''), st: classerEtat(l.Etat) };
+  const [production, livraison, facturation] = ETATS_SEPARES.map(e => avancement(l[e]));
+  const etat = `Production : ${l.EtatProduction || '-'}, livraison : ${l.EtatLivraison || '-'}, facturation : ${l.EtatFacturation || '-'}`;
+  if ([production, livraison, facturation].includes(null)) return { etat, st: null };
+  // Une ligne facturée avant d'être livrée reste affichée selon sa livraison
+  return { etat, st: livraison === 2 ? (facturation === 2 ? 3 : 2) : livraison || production ? 1 : 0 };
+}
 const nombreSylob = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[\s\u00a0\u202f]/g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 function dateSylob(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -144,7 +167,7 @@ function commandesSylob(lignes) {
     if (!par.has(id)) par.set(id, []);
     par.get(id).push({
       n: String(l.NumeroLigne ?? ''), po: String(l.ReferenceAchat ?? ''), ref: String(l.CodeArticle ?? ''), des: String(l.Designation ?? '') || String(l.CodeArticle ?? '') || 'Article',
-      qty: nombreSylob(l.Quantite), price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison), etat: String(l.Etat ?? ''), st: classerEtat(l.Etat),
+      qty: nombreSylob(l.Quantite), price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison), ...etatLigne(l),
     });
   }
   return [...par].map(([id, ls]) => {
