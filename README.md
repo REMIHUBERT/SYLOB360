@@ -13,6 +13,9 @@ Démonstration d'un espace client relié à un ERP : commandes, factures, chiffr
 |---|---|
 | `MOT_DE_PASSE` | Secret obligatoire, 10 caractères au moins. Code des présentateurs, volet ERP compris. |
 | `CODE_CLIENT` | Secret facultatif, 6 caractères au moins. Accès invité, espace client seul. |
+| `SYLOB_…` | Secrets de la liaison Sylob, listés en tête de `src/erp-sylob.js`. |
+
+Choisir toujours le type **Secret** : une variable de type texte saisie dans Cloudflare est effacée au déploiement suivant.
 
 Aucun code d'accès ni clé d'API ne doit figurer dans ce dépôt.
 
@@ -20,6 +23,7 @@ Relier le dépôt : **Workers & Pages**, **Create application**, **GitHub**. Nom
 
 ## Code
 - `src/erp-fictif.js` : connecteur ERP, à remplacer par le vrai.
+- `src/erp-sylob.js` : lecture de Sylob, utilisée par le test de liaison.
 - `src/serveur.js` : accès et routes.
 - `src/app.*` : écrans.
 - `npm test` vérifie le parcours. `npm run dev` lance l'application en local, avec `MOT_DE_PASSE=...` dans un fichier `.dev.vars`.

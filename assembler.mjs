@@ -4,6 +4,7 @@ const { version } = JSON.parse(lire(new URL('package.json', import.meta.url), 'u
 const f = n => lire(new URL('src/' + n, import.meta.url), 'utf8');
 writeFileSync(new URL('worker.js', import.meta.url), `// Fichier assemblé : modifier src/, jamais ce fichier.
 ${f('erp-fictif.js')}
+${f('erp-sylob.js')}
 ${f('serveur.js')}
 /* ---------- Pages ---------- */
 const APP_HTML = ${JSON.stringify(f('app.html').replace('{{VERSION}}', version))};
