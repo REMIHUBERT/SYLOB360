@@ -90,6 +90,8 @@ async function api(req, env, url, role) {
   if (!b || typeof b !== 'object') throw new Refus('Format refusé.');
   if (p.startsWith('erp/') && role !== 'erp') throw new Refus('Réservé au côté ERP.', 403);
 
+  if (p === 'erp/liaison') return json(await testerSylob(env));
+
   let m, r;
   if (p === 'commandes') r = erp.creerCommande(b);
   else if (p === 'chiffrages') r = erp.creerChiffrage(b);

@@ -113,6 +113,7 @@ function panel(){if(S.role!=='erp')return;const on=S.open??wide();$('toggle').hi
  if(S.tab==='log')$('pb').innerHTML=S.log.length?`<ul class="log">${S.log.map(l=>`<li><div class="h"><b>${SENS[l.sens]}</b><span class="num">${l.h}</span></div><div>${esc(l.txt)}</div><details><summary>${FL[l.sens]}, exemple technique</summary><pre>${esc(l.req+'\n'+JSON.stringify(l.data,null,2))}</pre></details></li>`).join('')}</ul>`:'<p>Naviguez dans le portail : chaque échange s’affiche ici.</p>';
  if(S.tab==='sc')$('pb').innerHTML=`<ol class="sc">${SC.map(s=>`<li class="${S.sc[s[0]]?'ok':''}"><h3>${s[1]}</h3><p>${s[2]}</p><p class="say">À dire : ${s[3]}</p><button data-go="${s[5]}">${s[4]}</button></li>`).join('')}</ol>
   <form id="fn"><h3>Adapter à votre prospect</h3><label>Entreprise<input id="n-co" maxlength="40" value="${esc(S.names.co)}"></label><label>Son client<input id="n-cl" maxlength="40" value="${esc(S.names.cl)}"></label><label>Nom de l’ERP<input id="n-erp" maxlength="30" value="${esc(S.names.erp)}"></label><button class="go">Appliquer</button><button type="button" id="reset">Remettre la démo à zéro</button><p class="sim">La remise à zéro vaut pour tous les appareils. Les données repartent aussi à neuf chaque jour, avec des dates à jour. Les noms sont conservés.</p></form>`;
+ if(S.tab==='lien')$('pb').innerHTML=pageLiaison();
  if(S.tab==='act'){const l=S.orders.filter(o=>o.st<3);let o=l.find(x=>x.id===S.erpo)||l[0];const w=S.quotes.filter(q=>q.st==='etude');if(o)S.erpo=o.id;
   $('pb').innerHTML=`<p class="sim" style="margin:0 0 14px">Jouez le rôle de l’entreprise. Le portail se met à jour aussitôt, sur tous les appareils ouverts.</p>${o?`<label>Commande<select id="e-o">${l.map(x=>`<option value="${x.id}" ${x===o?'selected':''}>${x.id}, ${esc(x.des)}</option>`).join('')}</select></label><p style="margin:12px 0">${etat(o)}, ${o.st>1?'livrée le':'livraison prévue le'} ${fc(o.due)}</p>
   <button class="go" id="e-next">${['Lancer en production','Déclarer livrée','Facturer'][o.st]}</button>
@@ -142,6 +143,12 @@ function pdf(f){// PDF d'une page, écrit à la main pour ne dépendre d'aucune 
  return new Blob([Uint8Array.from(s,c=>c.charCodeAt(0))],{type:'application/pdf'})}
 function telecharger(id){const f=S.invoices.find(x=>x.id===+id),a=document.createElement('a');a.href=URL.createObjectURL(pdf(f));a.download=`facture-${f.id}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);S.vus[5]=1;journal();save();panel()}
 
+/* ---------- Test de liaison avec Sylob ---------- */
+const liaison=d=>{if(!d)return'';if(d.reglages)return`<h3>Réglages à ajouter dans Cloudflare</h3><ul>${d.reglages.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
+ if(d.acces)return`<h3>Connexion refusée</h3><p>${esc(d.acces)}</p>`;
+ return'<p>Connexion acceptée.</p>'+Object.entries(d.tests).map(([n,t])=>`<h3>Requête des ${n}</h3>${t.erreur?`<p>${esc(t.erreur)}</p>`:`<p>${nb(t.nombre)}${t.suite?' premières':''} ligne${t.nombre>1?'s':''} reçue${t.nombre>1?'s':''}.</p>${t.nombre?`<p>${t.manquantes.length?'Colonnes manquantes : '+t.manquantes.map(esc).join(', '):'Toutes les colonnes attendues sont là.'}</p>${t.etats?.length?`<p>États trouvés : ${t.etats.map(esc).join(', ')}</p>`:''}<details><summary>Première ligne reçue</summary><pre>${esc(JSON.stringify(t.exemple,null,2))}</pre></details>`:'<p>La requête ne renvoie rien : vérifiez ses critères.</p>'}`}`).join('')};
+const pageLiaison=()=>`<p>Vérifie que l’application peut lire Sylob. Rien n’est modifié dans l’ERP.</p><button class="go" id="tester">Tester la liaison</button><div class="lien-res">${liaison(S.liaison)}</div>`;
+
 /* ---------- Actions ---------- */
 const deposer=(files,oid)=>{const noms=[...files].map(f=>f.name);if(noms.length)action(null,async()=>{await envoyer(`commandes/${oid}/documents`,{noms});vue();panel();toast(noms.length>1?'Documents ajoutés à la commande.':'Document ajouté à la commande.')})};
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
@@ -153,6 +160,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.id==='e-next')action(b,async()=>{const id=S.erpo,de=S.orders.find(x=>x.id===id).st;delete S.draft['e-d'];S.filt={o:'toutes',f:'toutes'};await envoyer(`erp/commandes/${id}/avancer`,{de});
   const o=S.orders.find(x=>x.id===id),f=S.invoices.find(x=>x.oid===id);
   if(f)montrer('f'+f.id,`Facture ${f.id} disponible pour le client.`,'factures');else montrer('o'+id,`Commande ${id} : ${etat(o).toLowerCase()}.`,'commandes')});
+ if(b.id==='tester')action(b,async()=>{S.liaison=await appel('erp/liaison',{});panel()});
  if(b.id==='reset')action(b,async()=>{await envoyer('erp/zero');S.vus={};S.lus=[];S.draft={};S.erpo=24117;aller();panel();toast('La démo est revenue à son point de départ.')});
 });
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,b=e.submitter||f.querySelector('button');
