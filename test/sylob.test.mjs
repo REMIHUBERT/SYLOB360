@@ -52,7 +52,7 @@ test('Cloud : lecture, pages suivantes et colonnes manquantes', async () => {
   assert.equal(vus[1].entetes.accept, 'application/json');
   assert.equal(tests.commandes.nombre, 2);
   assert.deepEqual(tests.commandes.manquantes, []);
-  assert.deepEqual(tests.commandes.etats, ['Lancée', 'Livrée']);
+  assert.deepEqual(tests.commandes.etats, [['Lancée', 1], ['Livrée', 2]]);
   assert.equal(tests.factures.nombre, 1);
   assert.ok(tests.factures.manquantes.includes('TotalTTC') && !tests.factures.manquantes.includes('NumeroFacture'));
 });
@@ -61,5 +61,24 @@ test('MyForterro : application appelée transmise', async () => {
   assert.equal((await tester(forterro)).tests.commandes.nombre, 2);
   assert.equal(vus[0].corps.get('application'), 'cible');
   assert.equal(vus[0].corps.get('client_id'), 'id');
+});
+test('les écrans affichent les commandes Sylob, en lecture seule', async () => {
+  const c = await cloud.fetch('/connexion', { method: 'POST', body: 'code=code-de-test-1', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
+  const cookie = c.headers.get('set-cookie').split(';')[0];
+  const api = async (p, b) => { const r = await cloud.fetch('/api/' + p, { method: b ? 'POST' : 'GET', body: b && JSON.stringify(b), headers: { cookie, 'content-type': 'application/json' } }); return { statut: r.status, ...await r.json() }; };
+  const avant = await api('etat');
+  const { S, version } = await api('erp/source', { source: 'sylob' });
+  assert.ok(version > avant.version);
+  assert.deepEqual(S.orders.map(o => [o.id, o.st, o.total, o.due]), [['C2', 2, 7, '2027-01-04'], ['C1', 1, 7, '2027-01-04']]);
+  assert.equal(S.invoices.length + S.quotes.length, 0);
+  vus.length = 0;
+  await Promise.all([api('etat'), api('etat'), api('etat')]);
+  assert.equal(vus.length, 0, 'pas de nouvel appel à Sylob avant 10 secondes');
+  assert.equal((await api('commandes', { ref: 'SP-4405', qty: 1, due: '2090-01-02', po: 'x' })).statut, 409);
+  assert.equal((await api('erp/source', { source: 'fictif' })).S.orders.length, 8);
+  mode = 'quota';
+  assert.match((await api('erp/source', { source: 'sylob' })).S.alerte, /limite/);
+  mode = 'normal';
+  await api('erp/source', { source: 'fictif' });
 });
 test('quota dépassé expliqué', async () => { mode = 'quota'; assert.match((await tester(cloud)).tests.commandes.erreur, /10 secondes/); mode = 'normal'; });

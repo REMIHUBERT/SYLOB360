@@ -8,7 +8,7 @@ ${f('erp-sylob.js')}
 ${f('serveur.js')}
 /* ---------- Pages ---------- */
 const VERSION = ${JSON.stringify(version)};
-const APP_HTML = ${JSON.stringify(f('app.html').replace('{{VERSION}}', version))};
+const APP_HTML = ${JSON.stringify(f('app.html'))};
 const APP_CSS = ${JSON.stringify(f('app.css'))};
-const APP_JS = ${JSON.stringify(f('app.js'))};
+const APP_JS = ${JSON.stringify(f('app.js').replace('{{VERSION}}', version))};
 `);

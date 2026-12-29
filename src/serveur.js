@@ -29,6 +29,7 @@ async function preparer(db) {
     db.prepare('CREATE TABLE IF NOT EXISTS etat (id INTEGER PRIMARY KEY, version INTEGER NOT NULL, donnees TEXT NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS reglages (nom TEXT PRIMARY KEY, valeur TEXT NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS essais (ip TEXT PRIMARY KEY, nb INTEGER NOT NULL, debut INTEGER NOT NULL)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS sylob (id INTEGER PRIMARY KEY, lu INTEGER NOT NULL, bon INTEGER NOT NULL, donnees TEXT, erreur TEXT)'),
     db.prepare("INSERT OR IGNORE INTO reglages VALUES ('cle', ?)").bind(hex(crypto.getRandomValues(new Uint8Array(32)))),
   ]);
   cleBase = (await db.prepare("SELECT valeur FROM reglages WHERE nom = 'cle'").first()).valeur;
@@ -73,12 +74,12 @@ function manques(env) {
 }
 
 // Le prospect ne reçoit ni le journal des échanges ni le scénario
-const vuePour = (role, S) => { const { nid, ...v } = S; if (role !== 'erp') { delete v.log; delete v.sc; } return { ...v, catalogue: CATALOGUE }; };
+const vuePour = (role, S) => { const { nid, ...v } = S; if (role !== 'erp') { delete v.log; delete v.sc; } return { source: 'fictif', alerte: null, ...v, catalogue: CATALOGUE }; };
 
 async function api(req, env, url, role) {
   const erp = connecteur(env), p = url.pathname.slice(5);
   if (req.method === 'GET' && p === 'etat') {
-    const { version, S } = await erp.lire();
+    const { version, S } = await lireEtat(env);
     return json(url.searchParams.get('v') === String(version) ? { version, role } : { version, role, S: vuePour(role, S) });
   }
   if (req.method !== 'POST') throw new Refus('Adresse inconnue.', 404);
@@ -92,6 +93,15 @@ async function api(req, env, url, role) {
 
   if (p === 'erp/liaison') return json(await testerSylob(env));
 
+  if (p === 'erp/source') {
+    await env.DB.prepare('DELETE FROM sylob').run();
+    await erp.choisirSource(b);
+    const { version, S } = await lireEtat(env);
+    return json({ version, role, S: vuePour(role, S) });
+  }
+  // Avec Sylob, l'application lit seulement
+  if (!['erp/noms', 'erp/zero'].includes(p) && (await erp.lire()).S.source === 'sylob') throw new Refus('Avec les commandes Sylob, l’application est en lecture seule.', 409);
+
   let m, r;
   if (p === 'commandes') r = erp.creerCommande(b);
   else if (p === 'chiffrages') r = erp.creerChiffrage(b);
@@ -103,7 +113,7 @@ async function api(req, env, url, role) {
   else if (p === 'erp/noms') r = erp.renommer(b);
   else if (p === 'erp/zero') r = erp.remettreAZero();
   else throw new Refus('Adresse inconnue.', 404);
-  const { version, S, resultat } = await r;
+  const { resultat } = await r, { version, S } = await lireEtat(env);
   return json({ version, role, S: vuePour(role, S), resultat });
 }
 
