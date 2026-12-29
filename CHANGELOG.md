@@ -1,5 +1,9 @@
 # Versions
 
+## 1.2.2
+- Lecture du format réel de Sylob, où chaque ligne est dans un bloc `ligneResultatWS`.
+- L'étape d'une commande peut venir de trois colonnes : `EtatProduction` (Vrai : terminée), `EtatLivraison` et `EtatFacturation`. Une commande revue (`RevueCommande`) est « En production », sauf si la requête donne une colonne `ProductionLancee`, qui est alors prioritaire. `LigneCommande` est accepté pour `NumeroLigne`.
+
 ## 1.2.1
 - Les espaces collés par erreur autour des réglages Sylob sont ignorés.
 - En cas de refus, le test de liaison dit lequel des deux services refuse, MyForterro ou Sylob, et pourquoi.
