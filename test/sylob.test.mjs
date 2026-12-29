@@ -12,6 +12,7 @@ const faux = http.createServer(async (q, r) => {
   const dire = (s, o, h = {}) => { r.writeHead(s, { 'content-type': 'application/json', ...h }); r.end(JSON.stringify(o)); };
   if (u.pathname === '/token') return mode === 'refus' ? dire(400, { error: 'invalid_client' }) : dire(200, { access_token: 'JETON', expires_in: 3600 });
   if (q.headers.authorization !== 'Bearer JETON') return dire(401, {});
+  if (mode === '401') return dire(401, {});
   if (mode === 'quota') return dire(429, {}, { 'retry-after': '10' });
   if (u.pathname === '/rest/query/QRY_C/resultat') {
     const l = n => ({ NumeroCommande: n, NumeroLigne: 1, ReferenceAchat: 'A', CodeArticle: 'X', Designation: 'Pièce', Quantite: 2, PrixUnitaireHT: 3.5, DateLivraison: '2027-01-04', Etat: n === 'C1' ? 'Lancée' : 'Livrée' });
@@ -24,7 +25,7 @@ await new Promise(f => faux.listen(0, '127.0.0.1', f));
 const base = `http://127.0.0.1:${faux.address().port}`;
 const commun = { MOT_DE_PASSE: 'code-de-test-1', CODE_CLIENT: 'invite-1', SYLOB_URL: base + '/', SYLOB_IDENTIFIANT: 'id', SYLOB_SECRET: 'secret-tres-prive', SYLOB_POOL: base + '/token', SYLOB_REQUETE_COMMANDES: 'QRY_C', SYLOB_REQUETE_FACTURES: 'QRY_F' };
 const ouvrir = secrets => createTestHarness({ workers: [{ configPath: new URL('../wrangler.jsonc', import.meta.url), secrets }] });
-const cloud = ouvrir({ ...commun, SYLOB_SOCIETE: 'demo' }), forterro = ouvrir({ ...commun, SYLOB_APPLICATION: 'cible' }), vide = ouvrir({ MOT_DE_PASSE: 'code-de-test-1' }), partiel = ouvrir({ MOT_DE_PASSE: 'code-de-test-1', SYLOB_URL_: 'x', SYLOB_SECRET: 'secret-tres-prive' });
+const cloud = ouvrir({ ...commun, SYLOB_SOCIETE: 'demo' }), forterro = ouvrir({ ...commun, SYLOB_APPLICATION: ' cible\n', SYLOB_SECRET: 'secret-tres-prive ' }), vide = ouvrir({ MOT_DE_PASSE: 'code-de-test-1' }), partiel = ouvrir({ MOT_DE_PASSE: 'code-de-test-1', SYLOB_URL_: 'x', SYLOB_SECRET: 'secret-tres-prive' });
 await Promise.all([cloud, forterro, vide, partiel].map(s => s.listen()));
 after(async () => { await Promise.all([cloud, forterro, vide, partiel].map(s => s.close())); faux.close(); });
 
@@ -42,7 +43,7 @@ test('les réglages vus sont listés par leur nom seulement', async () => {
   assert.deepEqual(r.vus, ['SYLOB_SECRET', 'SYLOB_URL_']);
 });
 test('un invité ne peut pas tester la liaison', async () => assert.equal((await tester(cloud, 'invite-1')).statut, 403));
-test('Cloud : refus d’authentification expliqué', async () => { mode = 'refus'; assert.match((await tester(cloud)).acces, /refusée/); mode = 'normal'; });
+test('Cloud : refus d’authentification expliqué', async () => { mode = 'refus'; assert.match((await tester(cloud)).acces, /refuse la connexion \(code 400, invalid_client\)/); mode = 'normal'; });
 test('Cloud : lecture, pages suivantes et colonnes manquantes', async () => {
   vus.length = 0;
   const { tests } = await tester(cloud);
@@ -81,4 +82,5 @@ test('les écrans affichent les commandes Sylob, en lecture seule', async () => 
   mode = 'normal';
   await api('erp/source', { source: 'fictif' });
 });
+test('refus de Sylob distingué de celui de MyForterro', async () => { mode = '401'; assert.match((await tester(forterro)).tests.commandes.erreur, /Sylob la refuse/); mode = 'normal'; });
 test('quota dépassé expliqué', async () => { mode = 'quota'; assert.match((await tester(cloud)).tests.commandes.erreur, /10 secondes/); mode = 'normal'; });

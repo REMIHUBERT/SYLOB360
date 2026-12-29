@@ -41,7 +41,9 @@ async function joindre(url, options, quoi) {
 }
 
 let jeton = null;
-async function jetonSylob(env) {
+async function jetonSylob(brut) {
+  // Un espace ou un retour à la ligne collé avec la valeur suffit à la faire refuser
+  const env = Object.fromEntries(['SYLOB_POOL', 'SYLOB_APPLICATION', 'SYLOB_SOCIETE', 'SYLOB_IDENTIFIANT', 'SYLOB_SECRET'].map(k => [k, brut[k]?.trim()]));
   const cle = [env.SYLOB_POOL, env.SYLOB_APPLICATION, env.SYLOB_SOCIETE, env.SYLOB_IDENTIFIANT, env.SYLOB_SECRET].join('\n');
   if (jeton?.cle === cle && jeton.fin > Date.now()) return jeton.valeur;
   const corps = new URLSearchParams({ grant_type: 'client_credentials' }), headers = { 'content-type': 'application/x-www-form-urlencoded' };
@@ -54,7 +56,9 @@ async function jetonSylob(env) {
   const url = env.SYLOB_POOL ? adresse(env.SYLOB_POOL, 'SYLOB_POOL') : 'https://core.myforterro.com/connect/token';
   const r = await joindre(url, { method: 'POST', headers, body: corps.toString() }, 'Le service d’authentification');
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || !d.access_token) throw new Refus(`Authentification refusée (code ${r.status}). Vérifiez l’identifiant, le secret et ${env.SYLOB_APPLICATION ? 'l’application appelée' : 'l’unité de persistance'}.`, 502);
+  // Le motif est un mot-clé OAuth (invalid_client…), jamais une valeur saisie
+  const motif = /^[a-z_]{1,40}$/.test(d.error) ? `, ${d.error}` : '';
+  if (!r.ok || !d.access_token) throw new Refus(`${env.SYLOB_APPLICATION ? 'MyForterro' : 'Le service d’authentification'} refuse la connexion (code ${r.status}${motif}). Vérifiez l’identifiant, le secret et ${env.SYLOB_APPLICATION ? 'l’application appelée' : 'l’unité de persistance'}.`, 502);
   jeton = { cle, valeur: d.access_token, fin: Date.now() + Math.max(60, (d.expires_in || 3600) - 300) * 1000 };
   return jeton.valeur;
 }
@@ -80,7 +84,7 @@ async function requeteSylob(env, code) {
     const r = await joindre(u, { headers: { accept: 'application/json', authorization: 'Bearer ' + await jetonSylob(env) } }, 'Sylob');
     if (r.status === 429) throw new Refus(`Sylob limite le nombre d’appels. Réessayez dans ${parseInt(r.headers.get('retry-after')) || 60} secondes.`, 502);
     if (r.status >= 300 && r.status < 400) throw new Refus('Sylob renvoie vers une autre page. Vérifiez SYLOB_URL.', 502);
-    if (r.status === 401) { jeton = null; throw new Refus('Sylob refuse l’accès (code 401). Vérifiez que SYLOB_URL et l’application appelée désignent la même société.', 502); }
+    if (r.status === 401) { jeton = null; throw new Refus('MyForterro accepte la connexion, mais Sylob la refuse (code 401). Vérifiez que SYLOB_URL et SYLOB_APPLICATION viennent de la même carte dans MyForterro, et que votre application a une autorisation sur cette société.', 502); }
     if (r.status === 403) throw new Refus('Accès interdit (code 403). L’application doit avoir un rôle qui permet d’exécuter la requête. Si c’est le cas, vérifiez aussi la licence API.', 502);
     if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). Vérifiez le code de la requête.`, 502);
     let d; try { d = await r.json(); } catch { throw new Refus('La réponse de Sylob n’est pas au format attendu (JSON).', 502); }
