@@ -1,5 +1,10 @@
 # Versions
 
+## 1.2.0
+- Affichage des commandes Sylob, en lecture seule, avec retour possible aux données fictives (volet ERP, onglet Liaison).
+- Sylob est relu au plus toutes les 10 secondes. S'il ne répond pas, les dernières commandes lues restent affichées.
+- La requête des factures devient facultative.
+
 ## 1.1.2
 - Le test de liaison liste les réglages Sylob que l'application voit, sans leur valeur.
 - Les variables saisies dans Cloudflare sont conservées à chaque mise en ligne.

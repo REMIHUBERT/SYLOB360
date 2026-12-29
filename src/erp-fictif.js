@@ -62,11 +62,11 @@ const nomsFichiers = (l, requis) => {
 
 /* ---------- Données de départ ---------- */
 const facture = (o, id, date, paid) => ({ id, oid: o.id, po: o.po, ref: o.ref, des: o.des, qty: o.qty, price: o.price, date, due: plus(date, 30), paid });
-function depart(noms) {
+function depart(noms, source) {
   const t = aujourdhui();
   const o = (id, po, ref, qty, st, due, docs = []) => ({ id, po, ref, des: article(ref)[1], price: article(ref)[2], qty, st, due: ouvres(t, due), docs });
   const S = {
-    day: t, names: noms || { co: 'Atelier Corvenne', erp: 'ERP', cl: 'Valtéor' },
+    day: t, source, names: noms || { co: 'Atelier Corvenne', erp: 'ERP', cl: 'Valtéor' },
     orders: [
       o(24126, '4500871498', 'BR-0874', 120, 0, 15),
       o(24117, '4500871203', 'CR-1502', 40, 1, 6, [['Plan CR-1502 indice C.pdf', 'client']]),
@@ -99,7 +99,7 @@ function erpFictif(db) {
       const S = l && JSON.parse(l.donnees);
       if (S && S.day === aujourdhui()) return { version: l.version, S };
       // Première ouverture, ou nouveau jour : données neuves, noms conservés
-      const neuf = JSON.stringify(depart(S?.names));
+      const neuf = JSON.stringify(depart(S?.names, S?.source));
       if (l) await db.prepare('UPDATE etat SET donnees = ?, version = version + 1 WHERE id = 1 AND version = ?').bind(neuf, l.version).run();
       else await db.prepare('INSERT OR IGNORE INTO etat (id, version, donnees) VALUES (1, 1, ?)').bind(neuf).run();
     }
@@ -211,8 +211,12 @@ function erpFictif(db) {
       const n = { co: texte(b.co, 40, 'l’entreprise', false) || 'Atelier Corvenne', cl: texte(b.cl, 40, 'son client', false) || 'Valtéor', erp: texte(b.erp, 30, 'le nom de l’ERP', false) || 'ERP' };
       return modifier(S => { S.names = n; });
     },
+    choisirSource(b) {
+      if (!['fictif', 'sylob'].includes(b.source)) throw new Refus('Source inconnue.');
+      return modifier(S => { S.source = b.source; });
+    },
     remettreAZero() {
-      return modifier(S => { const n = depart(S.names); for (const k in S) delete S[k]; Object.assign(S, n); });
+      return modifier(S => { const n = depart(S.names, S.source); for (const k in S) delete S[k]; Object.assign(S, n); });
     },
   };
 }

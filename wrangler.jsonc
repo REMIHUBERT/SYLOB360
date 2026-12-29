@@ -6,6 +6,8 @@
   // Garde les variables saisies dans Cloudflare d'une mise en ligne à l'autre
   "keep_vars": true,
   "build": { "command": "node assembler.mjs" },
+  // Essai de chaque proposition GitHub : sans base ni réglages, donc sans accès à Sylob
+  "previews": {},
   // Sans identifiant : Cloudflare crée la base au premier déploiement, puis la garde
   "d1_databases": [{ "binding": "DB", "database_name": "espace-client" }]
 }

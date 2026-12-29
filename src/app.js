@@ -17,6 +17,10 @@ const ht=f=>cents(f.qty*f.price),tva=f=>cents(ht(f)*.2),ttc=f=>cents(ht(f)+tva(f
 
 const STEPS=['Saisie','En production','Livrée','Facturée'];
 const DE={client:'Déposé par vous',atelier:'Envoyé par l’atelier',chiffrage:'Repris du chiffrage'};
+const VERSION='{{VERSION}}';
+const sylob=()=>S.source==='sylob';
+const cmd=id=>S.orders.find(o=>String(o.id)===String(id));
+const lienCmd=id=>'#commande-'+encodeURIComponent(id);
 const art=r=>S.catalogue.find(c=>c[0]===r);
 
 /* ---------- État ----------
@@ -42,12 +46,12 @@ function recevoir(d){S.role=d.role;if(!d.S||d.version<=S.version)return false;co
 async function envoyer(chemin,corps={}){const d=await appel(chemin,corps);recevoir(d);return d.resultat}
 // Ce qui a changé ailleurs, pour le signaler sur cet écran
 function nouveau(av){const f=S.invoices.find(x=>!av.invoices.some(y=>y.id===x.id));if(f)return['f'+f.id,`Facture ${f.id} disponible.`];
- for(const o of S.orders){const a=av.orders.find(x=>x.id===o.id);if(!a)return['o'+o.id,`Nouvelle commande ${o.id} reçue.`];if(a.st!==o.st)return['o'+o.id,`Commande ${o.id} : ${etat(o).toLowerCase()}.`];if(a.due!==o.due)return['o'+o.id,`Commande ${o.id} : livraison prévue le ${fc(o.due)}.`];if(a.docs.length<o.docs.length)return['o'+o.id,`Nouveau document sur la commande ${o.id}.`]}
+ for(const o of S.orders){const a=av.orders.find(x=>x.id===o.id);if(!a)return['o'+o.id,`Nouvelle commande ${o.id} reçue.`];if(a.st!==o.st)return['o'+o.id,`Commande ${o.id} : ${etat(o).toLowerCase()}.`];if(a.due!==o.due&&o.due)return['o'+o.id,`Commande ${o.id} : livraison prévue le ${fc(o.due)}.`];if(a.docs.length<o.docs.length)return['o'+o.id,`Nouveau document sur la commande ${o.id}.`]}
  for(const q of S.quotes){const a=av.quotes.find(x=>x.id===q.id);if(!a)return['q'+q.id,`Nouvelle demande de chiffrage ${q.id}.`];if(a.price!==q.price)return['q'+q.id,`Prix de la demande ${q.id} disponible.`]}}
 let minuteur,occupe=0,actif=Date.now();
 async function suivre(){clearTimeout(minuteur);
- if(!document.hidden&&!occupe)try{const av={day:S.day,orders:S.orders,invoices:S.invoices,quotes:S.quotes},d=await appel('etat?v='+S.version);
-   if(!occupe&&recevoir(d)){const n=S.day===av.day&&S.orders.length>=av.orders.length?nouveau(av):null;if(n){S.fresh=n[0];toast(n[1])}rafraichir()}
+ if(!document.hidden&&!occupe)try{const av={day:S.day,source:S.source,orders:S.orders,invoices:S.invoices,quotes:S.quotes},d=await appel('etat?v='+S.version);
+   if(!occupe&&recevoir(d)){const n=S.day===av.day&&S.source===av.source&&S.orders.length>=av.orders.length?nouveau(av):null;if(n){S.fresh=n[0];toast(n[1])}rafraichir()}
    $('hors').hidden=true}catch{$('hors').hidden=false}
  // Un écran laissé sans surveillance interroge moins souvent
  clearTimeout(minuteur);minuteur=setTimeout(suivre,Date.now()-actif>6e5?15000:3000)}
@@ -60,14 +64,14 @@ async function action(b,fn){const t=b?.textContent;if(b){b.disabled=true;b.textC
  try{await fn()}catch(e){toast(e.message)}finally{occupe--;if(b){b.disabled=false;b.textContent=t}}}
 
 /* ---------- Écrans ---------- */
-const etat=o=>STEPS[o.st];
-const route=o=>`<ol class="route">${STEPS.map((s,i)=>`<li class="${i<o.st?'done':i===o.st?'now':''}" ${i===o.st?'aria-current="step"':''}><span>${s}</span></li>`).join('')}</ol>`;
-const quand=o=>`<b>${o.st>1?'Livrée':'Livraison prévue'} le ${fd(o.due)}</b>`;
+const etat=o=>STEPS[o.st]??(o.etat||'État inconnu');
+const route=o=>o.st===null?`<p><b>${esc(etat(o))}</b></p>`:`<ol class="route">${STEPS.map((s,i)=>`<li class="${i<o.st?'done':i===o.st?'now':''}" ${i===o.st?'aria-current="step"':''}><span>${s}</span></li>`).join('')}</ol>`;
+const quand=o=>!o.due?'Date de livraison à confirmer':`<b>${o.st>1?'Livrée':'Livraison prévue'} le ${fd(o.due)}</b>`;
 const V={
  commandes(){const n=i=>S.orders.filter(o=>o.st===i).length;
-  return`<div class="top"><div><h1 tabindex="-1">Vos commandes</h1><p>${n(0)} saisie${n(0)>1?'s':''}, ${n(1)} en production, ${n(2)} livrée${n(2)>1?'s':''} à facturer</p></div><a class="go" href="#nouvelle-commande">Passer une commande</a></div>
+  return`${S.alerte?`<p class="alerte" role="status">${esc(S.alerte)}</p>`:''}<div class="top"><div><h1 tabindex="-1">Vos commandes</h1><p>${n(0)} saisie${n(0)>1?'s':''}, ${n(1)} en production, ${n(2)} livrée${n(2)>1?'s':''} à facturer</p></div>${sylob()?'':'<a class="go" href="#nouvelle-commande">Passer une commande</a>'}</div>
   <div class="tools"><input id="q" type="search" aria-label="Rechercher une commande" placeholder="Numéro, référence ou pièce" value="${esc(S.draft.q)}"><select id="fo" aria-label="Filtrer les commandes">${[['toutes','Tous les états'],...STEPS.map((s,i)=>[String(i),s])].map(([v,t])=>`<option value="${v}" ${S.filt.o===v?'selected':''}>${t}</option>`).join('')}</select></div><div id="list">${liste()}</div>`},
- commande(id){const o=S.orders.find(x=>x.id===+id);if(!o)return V.commandes();const f=S.invoices.find(x=>x.oid===o.id);
+ commande(id){const o=cmd(id);if(!o)return V.commandes();if(sylob())return commandeSylob(o);const f=S.invoices.find(x=>x.oid===o.id);
   return`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">${esc(o.des)}</h1><p>Commande ${o.id}, ${nb(o.qty)} pièces, ${etat(o).toLowerCase()}</p></div></div>
   <div class="big">${route(o)}</div>
   <div class="cols"><section><h2>Détails</h2><dl class="num">${[['Votre référence d’achat',esc(o.po)],['Article',o.ref],['Quantité',nb(o.qty)],['Prix unitaire HT',eur(o.price)],['Total HT',eur(cents(o.qty*o.price))],[o.st>1?'Livrée le':'Livraison prévue',fc(o.due)]].map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>${f?`<p style="margin-top:16px"><button data-inv="${f.id}">Voir la facture ${f.id}</button></p>`:''}</section>
@@ -82,20 +86,27 @@ const V={
  'nouvelle-commande'(){const d=S.draft;return`<div class="top"><div><h1 tabindex="-1">Passer une commande</h1><p>Vos articles habituels, aux prix convenus.</p></div></div>
   <form class="f" id="fc"><label class="wide">Article<select id="cc-ref">${S.catalogue.map(c=>`<option value="${c[0]}" ${d['cc-ref']===c[0]?'selected':''}>${c[1]} (${c[0]}), ${eur(c[2])} HT</option>`).join('')}</select></label><label>Quantité<input id="cc-qty" type="number" min="1" max="1000000" step="1" required value="${esc(d['cc-qty']??50)}"></label><label>Livraison souhaitée<input id="cc-wish" type="date" required min="${today()}" value="${esc(d['cc-wish']||ouvres(today(),20))}"></label><label class="wide">Votre référence d’achat<input id="cc-po" required maxlength="40" value="${esc(d['cc-po'])}" placeholder="Par exemple : 4500872010"></label><div class="wide total"><span>Total HT</span><b id="tot" class="num"></b></div><div class="wide"><button class="go">Envoyer la commande</button></div></form>`}
 };
+// Une commande Sylob peut avoir plusieurs lignes
+const ou=(v,f)=>v===null||v===undefined||v===''?'':f(v);
+const commandeSylob=o=>`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">Commande ${esc(o.id)}</h1><p>${o.po?`Votre référence d’achat : ${esc(o.po)}`:''}</p></div><div class="num">${quand(o)}</div></div>
+  <div class="big">${route(o)}</div>
+  <table class="stack num"><thead><tr><th>Article</th><th>Désignation</th><th class="r">Quantité</th><th class="r">Prix unitaire HT</th><th>Livraison</th><th>État</th></tr></thead><tbody>${o.lignes.map(l=>`<tr><td data-l="Article"><b>${esc(l.ref)}</b></td><td data-l="Désignation">${esc(l.des)}</td><td data-l="Quantité" class="r">${ou(l.qty,nb)}</td><td data-l="Prix unitaire HT" class="r">${ou(l.price,eur)}</td><td data-l="Livraison">${ou(l.due,fc)}</td><td data-l="État">${esc(etat(l))}</td></tr>`).join('')}</tbody></table>
+  ${o.total===null?'':`<p class="total" style="margin-top:20px"><span>Total HT</span><b class="num">${eur(o.total)}</b></p>`}`;
 function liste(){const q=(S.draft.q||'').toLowerCase().trim();
  const l=S.orders.filter(o=>S.filt.o==='toutes'||S.filt.o===String(o.st)).filter(o=>!q||[o.id,o.po,o.ref,o.des].join(' ').toLowerCase().includes(q));
- return l.map(o=>`<a class="order ${S.fresh==='o'+o.id?'fresh':''}" href="#commande-${o.id}"><div class="ohead"><div><h3>${esc(o.des)}</h3><span class="sub num">Commande ${o.id}, ${nb(o.qty)} pièces, achat ${esc(o.po)}</span></div><div class="d num">${quand(o)}</div></div>${route(o)}<div class="step">${etat(o)}</div></a>`).join('')||'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Tous les états ».</p>'}
+ return l.map(o=>`<a class="order ${S.fresh==='o'+o.id?'fresh':''}" href="${lienCmd(o.id)}"><div class="ohead"><div><h3>${esc(o.des)}</h3><span class="sub num">Commande ${esc(o.id)}${ou(o.qty,q=>`, ${nb(q)} pièces`)}${o.po?', achat '+esc(o.po):''}</span></div><div class="d num">${quand(o)}</div></div>${route(o)}<div class="step">${o.st===null?'':etat(o)}</div></a>`).join('')||'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Tous les états ».</p>'}
 const total=()=>{if($('tot')){const n=+$('cc-qty').value||0;$('tot').textContent=eur(cents(n*art($('cc-ref').value)[2]))}};
-const lieu=()=>{const h=location.hash.slice(1),m=h.match(/^commande-(\d+)$/);return m&&S.orders.some(o=>o.id===+m[1])?['commande',m[1]]:V[h]&&h!=='commande'?[h]:['commandes']};
-function vue(){const [n,a]=lieu();$('main').innerHTML=V[n](a)+'<footer>Démonstration. Entreprises, commandes et montants sont fictifs.</footer>';
- const cur={commande:'commandes','nouveau-chiffrage':'chiffrages'}[n]||n;document.querySelectorAll('nav a').forEach(x=>x.hash==='#'+cur?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));
- $('brand').textContent=S.names.co;$('who').textContent='Claire Dumont, achats '+S.names.cl;$('erpname').textContent='Côté '+S.names.erp;total();save()}
+const lieu=()=>{const h=location.hash.slice(1),m=h.match(/^commande-(.+)$/);let id;try{id=m&&decodeURIComponent(m[1])}catch{}
+ return id&&cmd(id)?['commande',id]:V[h]&&h!=='commande'&&!(sylob()&&h!=='commandes')?[h]:['commandes']};
+function vue(){const [n,a]=lieu();$('main').innerHTML=V[n](a)+`<footer>${sylob()?'Démonstration. Commandes lues dans Sylob, en lecture seule.':'Démonstration. Entreprises, commandes et montants sont fictifs.'}</footer>`;
+ const cur={commande:'commandes','nouveau-chiffrage':'chiffrages'}[n]||n;document.querySelectorAll('nav a').forEach(x=>{x.hidden=sylob()&&x.hash!=='#commandes';x.hash==='#'+cur?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current')});
+ $('brand').textContent=S.names.co;$('who').textContent=sylob()?S.names.cl:'Claire Dumont, achats '+S.names.cl;$('source').textContent=(sylob()?'Commandes lues dans Sylob, sans rien y modifier.':'ERP simulé : les écrans utilisent des données fictives.')+` Version ${VERSION}.`;$('erpname').textContent='Côté '+S.names.erp;total();save()}
 const LIT={commandes:()=>['Le portail lit la liste des commandes du client.','GET /commandes?client='+encodeURIComponent(S.names.cl),{nombre:S.orders.length}],
- commande:a=>{const o=S.orders.find(x=>x.id===+a);return[`Le portail lit l’état de la commande ${a}.`,'GET /commandes/'+a,{numero:o.id,etat:etat(o),date_livraison:o.due}]},
+ commande:a=>{const o=cmd(a);return[`Le portail lit l’état de la commande ${a}.`,'GET /commandes/'+a,{numero:o.id,etat:etat(o),date_livraison:o.due}]},
  factures:()=>['Le portail lit les factures du client.','GET /factures?client='+encodeURIComponent(S.names.cl),{nombre:S.invoices.length}],
  chiffrages:()=>['Le portail lit les demandes de chiffrage.','GET /chiffrages?client='+encodeURIComponent(S.names.cl),{nombre:S.quotes.length}],
  'nouvelle-commande':()=>['Le portail lit les articles et les prix convenus.','GET /articles?client='+encodeURIComponent(S.names.cl),{nombre:S.catalogue.length}]};
-function aller(){const [n,a]=lieu();if(LIT[n])lu(...LIT[n](a));if(n==='commandes'&&S.lus.length>1||n==='commande')S.vus[1]=1;if(n==='commande'&&a==='24117')S.vus[2]=1;journal();S.fresh=null;vue();if(S.tab==='sc')panel();scrollTo(0,0);document.querySelector('main h1').focus({preventScroll:true})}
+function aller(){const [n,a]=lieu();if(sylob())lu(n==='commande'?`Le portail affiche la commande ${a}, lue dans Sylob.`:'Le portail affiche les commandes lues dans Sylob.','GET /rest/query/{requête des commandes}/resultat',n==='commande'?cmd(a):{nombre:S.orders.length});else if(LIT[n])lu(...LIT[n](a));if(n==='commandes'&&S.lus.length>1||n==='commande')S.vus[1]=1;if(n==='commande'&&a==='24117')S.vus[2]=1;journal();S.fresh=null;vue();if(S.tab==='sc')panel();scrollTo(0,0);document.querySelector('main h1').focus({preventScroll:true})}
 const go=h=>{if(location.hash==='#'+h)aller();else location.hash=h};
 
 /* ---------- Volet ERP ---------- */
@@ -108,13 +119,17 @@ const SC=[
  [5,'La facture en libre-service','Facturer la 24117 dans « Agir », puis télécharger le PDF.','« Combien de duplicatas envoyez-vous chaque mois ? »','Ouvrir les factures','factures'],
  [6,'Du plan au prix, du prix à la commande','Demander un prix, le chiffrer dans « Agir », puis l’accepter côté client.','« Trois échanges, aucune ressaisie. »','Demander un prix','nouveau-chiffrage'],
  [7,'Une commande qui arrive seule','Passer une commande, puis la lancer en production dans « Agir ».','« Elle est déjà dans votre ERP, il reste à la lancer. »','Passer une commande','nouvelle-commande']];
+const SCS=[
+ [1,'Où en est ma commande ?','Montrer la liste : ce sont les commandes de votre base Sylob.','« Votre client n’appelle plus : il voit l’état de sa commande, tel qu’il est dans l’ERP. »','Ouvrir les commandes','commandes'],
+ [8,'L’ERP avance, le client le voit','Modifier une commande dans Sylob. L’écran suit en 10 à 15 secondes.','« Je n’ai rien touché dans le portail. »','Ouvrir les commandes','commandes']];
 function panel(){if(S.role!=='erp')return;const on=S.open??wide();$('toggle').hidden=false;$('app').classList.toggle('open',on);$('toggle').textContent=on?'Masquer l’ERP':'Voir l’ERP';$('toggle').setAttribute('aria-expanded',on);
  document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===S.tab));
  if(S.tab==='log')$('pb').innerHTML=S.log.length?`<ul class="log">${S.log.map(l=>`<li><div class="h"><b>${SENS[l.sens]}</b><span class="num">${l.h}</span></div><div>${esc(l.txt)}</div><details><summary>${FL[l.sens]}, exemple technique</summary><pre>${esc(l.req+'\n'+JSON.stringify(l.data,null,2))}</pre></details></li>`).join('')}</ul>`:'<p>Naviguez dans le portail : chaque échange s’affiche ici.</p>';
- if(S.tab==='sc')$('pb').innerHTML=`<ol class="sc">${SC.map(s=>`<li class="${S.sc[s[0]]?'ok':''}"><h3>${s[1]}</h3><p>${s[2]}</p><p class="say">À dire : ${s[3]}</p><button data-go="${s[5]}">${s[4]}</button></li>`).join('')}</ol>
+ if(S.tab==='sc')$('pb').innerHTML=`<ol class="sc">${(sylob()?SCS:SC).map(s=>`<li class="${S.sc[s[0]]?'ok':''}"><h3>${s[1]}</h3><p>${s[2]}</p><p class="say">À dire : ${s[3]}</p><button data-go="${s[5]}">${s[4]}</button></li>`).join('')}</ol>
   <form id="fn"><h3>Adapter à votre prospect</h3><label>Entreprise<input id="n-co" maxlength="40" value="${esc(S.names.co)}"></label><label>Son client<input id="n-cl" maxlength="40" value="${esc(S.names.cl)}"></label><label>Nom de l’ERP<input id="n-erp" maxlength="30" value="${esc(S.names.erp)}"></label><button class="go">Appliquer</button><button type="button" id="reset">Remettre la démo à zéro</button><p class="sim">La remise à zéro vaut pour tous les appareils. Les données repartent aussi à neuf chaque jour, avec des dates à jour. Les noms sont conservés.</p></form>`;
  if(S.tab==='lien')$('pb').innerHTML=pageLiaison();
- if(S.tab==='act'){const l=S.orders.filter(o=>o.st<3);let o=l.find(x=>x.id===S.erpo)||l[0];const w=S.quotes.filter(q=>q.st==='etude');if(o)S.erpo=o.id;
+ if(S.tab==='act'&&sylob())$('pb').innerHTML='<p>Agissez directement dans Sylob : l’écran du client suit en 10 à 15 secondes.</p>';
+ else if(S.tab==='act'){const l=S.orders.filter(o=>o.st<3);let o=l.find(x=>x.id===S.erpo)||l[0];const w=S.quotes.filter(q=>q.st==='etude');if(o)S.erpo=o.id;
   $('pb').innerHTML=`<p class="sim" style="margin:0 0 14px">Jouez le rôle de l’entreprise. Le portail se met à jour aussitôt, sur tous les appareils ouverts.</p>${o?`<label>Commande<select id="e-o">${l.map(x=>`<option value="${x.id}" ${x===o?'selected':''}>${x.id}, ${esc(x.des)}</option>`).join('')}</select></label><p style="margin:12px 0">${etat(o)}, ${o.st>1?'livrée le':'livraison prévue le'} ${fc(o.due)}</p>
   <button class="go" id="e-next">${['Lancer en production','Déclarer livrée','Facturer'][o.st]}</button>
   ${o.st<2?`<form id="fd"><h3>Changer la date de livraison</h3><label>Nouvelle date<input id="e-d" type="date" required min="${today()}" value="${esc(S.draft['e-d']||o.due)}"></label><button>Enregistrer la date</button></form>`:''}`:'<p>Toutes les commandes sont facturées.</p>'}
@@ -146,8 +161,8 @@ function telecharger(id){const f=S.invoices.find(x=>x.id===+id),a=document.creat
 /* ---------- Test de liaison avec Sylob ---------- */
 const liaison=d=>{if(!d)return'';if(d.reglages)return`<h3>Réglages à ajouter dans Cloudflare</h3><ul>${d.reglages.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><h3>Réglages Sylob vus par l’application</h3>${d.vus.length?`<ul>${d.vus.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p>Aucun. S’ils sont déjà saisis, vérifiez qu’ils sont dans Settings, Variables and Secrets, et non dans la section Builds.</p>'}`;
  if(d.acces)return`<h3>Connexion refusée</h3><p>${esc(d.acces)}</p>`;
- return'<p>Connexion acceptée.</p>'+Object.entries(d.tests).map(([n,t])=>`<h3>Requête des ${n}</h3>${t.erreur?`<p>${esc(t.erreur)}</p>`:`<p>${nb(t.nombre)}${t.suite?' premières':''} ligne${t.nombre>1?'s':''} reçue${t.nombre>1?'s':''}.</p>${t.nombre?`<p>${t.manquantes.length?'Colonnes manquantes : '+t.manquantes.map(esc).join(', '):'Toutes les colonnes attendues sont là.'}</p>${t.etats?.length?`<p>États trouvés : ${t.etats.map(esc).join(', ')}</p>`:''}<details><summary>Première ligne reçue</summary><pre>${esc(JSON.stringify(t.exemple,null,2))}</pre></details>`:'<p>La requête ne renvoie rien : vérifiez ses critères.</p>'}`}`).join('')};
-const pageLiaison=()=>`<p>Vérifie que l’application peut lire Sylob. Rien n’est modifié dans l’ERP.</p><button class="go" id="tester">Tester la liaison</button><div class="lien-res">${liaison(S.liaison)}</div>`;
+ return'<p>Connexion acceptée.</p>'+Object.entries(d.tests).map(([n,t])=>`<h3>Requête des ${n}</h3>${t.absente?'<p>Pas encore paramétrée. Ce n’est pas bloquant.</p>':t.erreur?`<p>${esc(t.erreur)}</p>`:`<p>${nb(t.nombre)}${t.suite?' premières':''} ligne${t.nombre>1?'s':''} reçue${t.nombre>1?'s':''}.</p>${t.nombre?`<p>${t.manquantes.length?'Colonnes manquantes : '+t.manquantes.map(esc).join(', '):'Toutes les colonnes attendues sont là.'}</p>${t.etats?.length?`<p>États trouvés, et étape affichée au client :</p><ul>${t.etats.map(([e,s])=>`<li>${esc(e)} : ${s===null?'<b>non reconnu</b>, affiché tel quel':STEPS[s]}</li>`).join('')}</ul>`:''}<details><summary>Première ligne reçue</summary><pre>${esc(JSON.stringify(t.exemple,null,2))}</pre></details>`:'<p>La requête ne renvoie rien : vérifiez ses critères.</p>'}`}`).join('')};
+const pageLiaison=()=>`<h3>Commandes affichées</h3><p>${sylob()?'Celles de Sylob, sur tous les appareils.':'Des données fictives.'}</p><button data-source="${sylob()?'fictif':'sylob'}">${sylob()?'Revenir aux données fictives':'Afficher les commandes Sylob'}</button><h3 style="margin-top:24px">Test</h3><p>Vérifie que l’application peut lire Sylob. Rien n’est modifié dans l’ERP.</p><button class="go" id="tester">Tester la liaison</button><div class="lien-res">${liaison(S.liaison)}</div>`;
 
 /* ---------- Actions ---------- */
 const deposer=(files,oid)=>{const noms=[...files].map(f=>f.name);if(noms.length)action(null,async()=>{await envoyer(`commandes/${oid}/documents`,{noms});vue();panel();toast(noms.length>1?'Documents ajoutés à la commande.':'Document ajouté à la commande.')})};
@@ -160,6 +175,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.id==='e-next')action(b,async()=>{const id=S.erpo,de=S.orders.find(x=>x.id===id).st;delete S.draft['e-d'];S.filt={o:'toutes',f:'toutes'};await envoyer(`erp/commandes/${id}/avancer`,{de});
   const o=S.orders.find(x=>x.id===id),f=S.invoices.find(x=>x.oid===id);
   if(f)montrer('f'+f.id,`Facture ${f.id} disponible pour le client.`,'factures');else montrer('o'+id,`Commande ${id} : ${etat(o).toLowerCase()}.`,'commandes')});
+ if(d.source)action(b,async()=>{await envoyer('erp/source',{source:d.source});S.draft.q='';S.filt.o='toutes';go('commandes');panel();toast(sylob()?(S.alerte||'Les commandes viennent maintenant de Sylob.'):'Retour aux données fictives.')});
  if(b.id==='tester')action(b,async()=>{S.liaison=await appel('erp/liaison',{});panel()});
  if(b.id==='reset')action(b,async()=>{await envoyer('erp/zero');S.vus={};S.lus=[];S.draft={};S.erpo=24117;aller();panel();toast('La démo est revenue à son point de départ.')});
 });

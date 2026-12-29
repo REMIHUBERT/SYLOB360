@@ -1,14 +1,14 @@
 /* =====================================================================
    LECTURE DE SYLOB (API REST « Système d'information »)
-   Pour l'instant, sert au test de liaison du volet ERP. Les écrans utilisent
-   encore les données fictives.
+   Sert au test de liaison du volet ERP et à l'affichage des commandes.
+   Les factures ne sont lues que par le test pour l'instant.
 
    Secrets attendus dans Cloudflare :
      SYLOB_URL                 adresse de la société, en https
      SYLOB_IDENTIFIANT         identifiant d'API
      SYLOB_SECRET              secret d'API
      SYLOB_REQUETE_COMMANDES   code de la requête, par exemple QRY_00126
-     SYLOB_REQUETE_FACTURES    code de la requête
+     SYLOB_REQUETE_FACTURES    code de la requête (facultatif)
    puis, selon l'accès :
      MyForterro    SYLOB_APPLICATION   identifiant de l'application Sylob appelée
      Cloud         SYLOB_POOL          adresse du pool (oauth2.pool.url)
@@ -24,7 +24,7 @@ const COLONNES = {
 const PAGES_MAX = 5, DELAI = 15000;
 
 function manquesSylob(env) {
-  const l = ['SYLOB_URL', 'SYLOB_IDENTIFIANT', 'SYLOB_SECRET', 'SYLOB_REQUETE_COMMANDES', 'SYLOB_REQUETE_FACTURES'].filter(k => !env[k]);
+  const l = ['SYLOB_URL', 'SYLOB_IDENTIFIANT', 'SYLOB_SECRET', 'SYLOB_REQUETE_COMMANDES'].filter(k => !env[k]);
   if (!env.SYLOB_APPLICATION && !(env.SYLOB_POOL && env.SYLOB_SOCIETE)) l.push('SYLOB_APPLICATION (MyForterro), ou SYLOB_POOL et SYLOB_SOCIETE (Cloud)');
   return l;
 }
@@ -97,17 +97,98 @@ async function testerSylob(env) {
   if (reglages.length) return { reglages, vus: Object.keys(env).filter(k => /sylob/i.test(k)).sort() };
   try { await jetonSylob(env); } catch (e) { if (!(e instanceof Refus)) throw e; return { acces: e.message }; }
   const tests = {};
+  if (!env.SYLOB_REQUETE_FACTURES) tests.factures = { absente: true };
   for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['factures', env.SYLOB_REQUETE_FACTURES]]) {
+    if (!code) continue;
     try {
       const { lignes, suite } = await requeteSylob(env, code.trim());
       const recues = [...new Set(lignes.flatMap(Object.keys))];
       tests[nom] = {
         nombre: lignes.length, suite, recues,
         manquantes: lignes.length ? COLONNES[nom].filter(c => !recues.includes(c)) : [],
-        etats: nom === 'commandes' ? [...new Set(lignes.map(l => String(l.Etat ?? '')).filter(Boolean))].slice(0, 20) : undefined,
+        etats: nom === 'commandes' ? [...new Set(lignes.map(l => String(l.Etat ?? '')).filter(Boolean))].slice(0, 20).map(e => [e, classerEtat(e)]) : undefined,
         exemple: lignes[0],
       };
     } catch (e) { if (!(e instanceof Refus)) throw e; tests[nom] = { erreur: e.message }; }
   }
   return { tests };
+}
+
+/* ---------- Commandes Sylob, au format des écrans ---------- */
+const FRAICHEUR = 10000, COMMANDES_MAX = 200;
+const sansAccent = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// Range un libellé d'état Sylob dans les quatre étapes. null : libellé inconnu, affiché tel quel.
+// L'ordre compte : « partiellement livrée » ou « à facturer » avant « livrée » et « facturée ».
+const REGLES_ETAT = [
+  [/annul/, null], [/partiel|a livrer|non livr|a expedier/, 1], [/a facturer|non factur/, 2],
+  [/factur/, 3], [/livr|expedi/, 2], [/produc|lanc|en cours|fabric/, 1], [/sais|cree|enregistr|valid|confirm|attente|ferme/, 0],
+];
+const classerEtat = v => { const t = sansAccent(v), r = REGLES_ETAT.find(([m]) => m.test(t)); return t && r ? r[1] : null; };
+const nombreSylob = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[\s\u00a0\u202f]/g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
+function dateSylob(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const t = String(v); let m;
+  if ((m = t.match(/^(\d{4})-(\d\d)-(\d\d)/))) return `${m[1]}-${m[2]}-${m[3]}`;
+  if ((m = t.match(/^(\d\d)\/(\d\d)\/(\d{4})/))) return `${m[3]}-${m[2]}-${m[1]}`;
+  return /^\d{12,13}$/.test(t) ? new Date(+t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }) : null;
+}
+function commandesSylob(lignes) {
+  const par = new Map();
+  for (const l of lignes) {
+    const id = String(l.NumeroCommande ?? '').trim();
+    if (!id) continue;
+    if (!par.has(id)) par.set(id, []);
+    par.get(id).push({
+      n: String(l.NumeroLigne ?? ''), po: String(l.ReferenceAchat ?? ''), ref: String(l.CodeArticle ?? ''), des: String(l.Designation ?? '') || String(l.CodeArticle ?? '') || 'Article',
+      qty: nombreSylob(l.Quantite), price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison), etat: String(l.Etat ?? ''), st: classerEtat(l.Etat),
+    });
+  }
+  return [...par].map(([id, ls]) => {
+    const etapes = ls.map(l => l.st), connu = etapes.every(e => e !== null), min = Math.min(...etapes), max = Math.max(...etapes);
+    // Une commande n'est livrée que si toutes ses lignes le sont
+    const st = !connu ? null : min === 0 && max > 0 ? 1 : min;
+    const dates = ls.filter(l => l.due && (st > 1 || !(l.st > 1))).map(l => l.due).sort();
+    return {
+      id, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
+      des: ls[0].des + (ls.length > 1 ? ` et ${ls.length - 1} autre${ls.length > 2 ? 's' : ''} ligne${ls.length > 2 ? 's' : ''}` : ''),
+      qty: ls.length === 1 ? ls[0].qty : null, due: (st > 1 ? dates.at(-1) : dates[0]) || null,
+      total: ls.every(l => l.qty !== null && l.price !== null) ? Math.round(ls.reduce((a, l) => a + l.qty * l.price, 0) * 100) / 100 : null,
+      lignes: ls, docs: [],
+    };
+  }).sort((a, b) => b.id.localeCompare(a.id, 'fr', { numeric: true })).slice(0, COMMANDES_MAX);
+}
+
+// Relit Sylob au plus toutes les 10 secondes, tous écrans confondus : l'API est limitée en nombre d'appels
+async function rafraichirSylob(env) {
+  const db = env.DB, t = Date.now();
+  await db.prepare('INSERT OR IGNORE INTO sylob (id, lu, bon) VALUES (1, 0, 0)').run();
+  const l = await db.prepare('SELECT * FROM sylob WHERE id = 1').first();
+  if (t - l.lu < FRAICHEUR) return;
+  // Un seul écran à la fois obtient le droit de relire
+  const pris = await db.prepare('UPDATE sylob SET lu = ? WHERE id = 1 AND lu = ?').bind(t, l.lu).run();
+  if (pris.meta.changes !== 1) return;
+  let donnees = l.donnees, erreur = null, bon = l.bon;
+  try {
+    const m = manquesSylob(env);
+    if (m.length) throw new Refus('Des réglages Sylob manquent dans Cloudflare.');
+    donnees = JSON.stringify(commandesSylob((await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim())).lignes));
+    bon = Date.now();
+  } catch (e) {
+    if (!(e instanceof Refus)) console.error(e);
+    erreur = e instanceof Refus ? e.message : 'La lecture de Sylob a échoué.';
+  }
+  const ecrits = [db.prepare('UPDATE sylob SET donnees = ?, erreur = ?, bon = ? WHERE id = 1').bind(donnees, erreur, bon)];
+  if (donnees !== l.donnees || erreur !== l.erreur) ecrits.push(db.prepare('UPDATE etat SET version = version + 1 WHERE id = 1'));
+  await db.batch(ecrits);
+}
+async function lireEtat(env) {
+  const erp = connecteur(env), r = await erp.lire();
+  if (r.S.source !== 'sylob') return r;
+  await rafraichirSylob(env);
+  // Lus ensemble, pour que la version annoncée corresponde bien aux commandes envoyées
+  const [e, c] = await env.DB.batch([env.DB.prepare('SELECT * FROM etat WHERE id = 1'), env.DB.prepare('SELECT * FROM sylob WHERE id = 1')]);
+  const { version } = e.results[0], S = JSON.parse(e.results[0].donnees), l = c.results[0] || {};
+  if (S.source !== 'sylob') return { version, S };
+  const quand = l.bon ? ` Dernière lecture réussie le ${new Date(l.bon).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}.` : '';
+  return { version, S: { ...S, orders: JSON.parse(l.donnees || '[]'), invoices: [], quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
 }
