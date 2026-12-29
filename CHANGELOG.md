@@ -1,5 +1,8 @@
 # Versions
 
+## 1.1.1
+- Numéro de version affiché sur la page de connexion.
+
 ## 1.1.0
 - Test de liaison avec Sylob dans le volet ERP, en lecture seule : connexion, requêtes des commandes et des factures, colonnes reçues.
 - Les écrans utilisent toujours les données fictives.

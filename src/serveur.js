@@ -61,7 +61,7 @@ async function connexion(req, env) {
 }
 
 const page = (titre, corps) => `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${titre}</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@700&display=swap"><link rel="stylesheet" href="/app.css"></head><body><main class="porte">${corps}</main></body></html>`;
-const pageConnexion = err => page('Connexion', `<h1>Espace client</h1><form method="post" action="/connexion"><label>Code d’accès<input name="code" type="password" required autofocus autocomplete="current-password"${err ? ' aria-describedby="err" aria-invalid="true"' : ''}></label>${err ? `<p class="late" id="err" role="alert">${err}</p>` : ''}<button class="go">Entrer</button></form><p class="note">Démonstration : entreprises, commandes et montants sont fictifs.</p>`);
+const pageConnexion = err => page('Connexion', `<h1>Espace client</h1><form method="post" action="/connexion"><label>Code d’accès<input name="code" type="password" required autofocus autocomplete="current-password"${err ? ' aria-describedby="err" aria-invalid="true"' : ''}></label>${err ? `<p class="late" id="err" role="alert">${err}</p>` : ''}<button class="go">Entrer</button></form><p class="note">Démonstration : entreprises, commandes et montants sont fictifs. Version ${VERSION}.</p>`);
 const pageReglage = manque => page('Réglages à terminer', `<h1>Réglages à terminer</h1><p>L’application est en ligne. Il manque encore, dans Cloudflare :</p><ul>${manque.map(m => `<li>${m}</li>`).join('')}</ul><p>Rechargez ensuite cette page.</p>`);
 function manques(env) {
   const l = [];

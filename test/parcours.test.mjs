@@ -19,6 +19,7 @@ test('sans mot de passe réglé, l’application reste fermée', async () => {
   assert.equal(r.status, 503);
   assert.match(await r.text(), /MOT_DE_PASSE/);
 });
+test('la page de connexion affiche la version', async () => assert.match(await (await mf.fetch('/')).text(), /Version \d+\.\d+\.\d+/));
 test('accès : mauvais code et absence de session refusés', async () => {
   assert.equal((await entrer('faux')).statut, 401);
   assert.equal((await mf.fetch('/api/etat')).status, 401);
