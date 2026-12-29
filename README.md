@@ -15,7 +15,7 @@ Démonstration d'un espace client relié à un ERP : commandes, factures, chiffr
 | `CODE_CLIENT` | Secret facultatif, 6 caractères au moins. Accès invité, espace client seul. |
 | `SYLOB_…` | Secrets de la liaison Sylob, listés en tête de `src/erp-sylob.js`. |
 
-Choisir toujours le type **Secret** : une variable de type texte saisie dans Cloudflare est effacée au déploiement suivant.
+Les saisir dans **Settings**, **Variables and Secrets**, avec le type **Secret**. Les variables de la section **Builds** ne servent qu'à la mise en ligne : l'application ne les voit pas.
 
 Aucun code d'accès ni clé d'API ne doit figurer dans ce dépôt.
 

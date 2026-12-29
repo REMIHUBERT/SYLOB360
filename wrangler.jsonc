@@ -3,6 +3,8 @@
   "name": "espace-client",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
+  // Garde les variables saisies dans Cloudflare d'une mise en ligne à l'autre
+  "keep_vars": true,
   "build": { "command": "node assembler.mjs" },
   // Sans identifiant : Cloudflare crée la base au premier déploiement, puis la garde
   "d1_databases": [{ "binding": "DB", "database_name": "espace-client" }]

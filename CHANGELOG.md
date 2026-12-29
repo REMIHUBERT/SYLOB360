@@ -1,5 +1,9 @@
 # Versions
 
+## 1.1.2
+- Le test de liaison liste les réglages Sylob que l'application voit, sans leur valeur.
+- Les variables saisies dans Cloudflare sont conservées à chaque mise en ligne.
+
 ## 1.1.1
 - Numéro de version affiché sur la page de connexion.
 

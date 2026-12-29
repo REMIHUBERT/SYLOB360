@@ -93,7 +93,8 @@ async function requeteSylob(env, code) {
 
 async function testerSylob(env) {
   const reglages = manquesSylob(env);
-  if (reglages.length) return { reglages };
+  // Les noms seulement, jamais les valeurs : aide à repérer une faute de frappe
+  if (reglages.length) return { reglages, vus: Object.keys(env).filter(k => /sylob/i.test(k)).sort() };
   try { await jetonSylob(env); } catch (e) { if (!(e instanceof Refus)) throw e; return { acces: e.message }; }
   const tests = {};
   for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['factures', env.SYLOB_REQUETE_FACTURES]]) {

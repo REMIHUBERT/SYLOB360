@@ -24,9 +24,9 @@ await new Promise(f => faux.listen(0, '127.0.0.1', f));
 const base = `http://127.0.0.1:${faux.address().port}`;
 const commun = { MOT_DE_PASSE: 'code-de-test-1', CODE_CLIENT: 'invite-1', SYLOB_URL: base + '/', SYLOB_IDENTIFIANT: 'id', SYLOB_SECRET: 'secret-tres-prive', SYLOB_POOL: base + '/token', SYLOB_REQUETE_COMMANDES: 'QRY_C', SYLOB_REQUETE_FACTURES: 'QRY_F' };
 const ouvrir = secrets => createTestHarness({ workers: [{ configPath: new URL('../wrangler.jsonc', import.meta.url), secrets }] });
-const cloud = ouvrir({ ...commun, SYLOB_SOCIETE: 'demo' }), forterro = ouvrir({ ...commun, SYLOB_APPLICATION: 'cible' }), vide = ouvrir({ MOT_DE_PASSE: 'code-de-test-1' });
-await Promise.all([cloud, forterro, vide].map(s => s.listen()));
-after(async () => { await Promise.all([cloud, forterro, vide].map(s => s.close())); faux.close(); });
+const cloud = ouvrir({ ...commun, SYLOB_SOCIETE: 'demo' }), forterro = ouvrir({ ...commun, SYLOB_APPLICATION: 'cible' }), vide = ouvrir({ MOT_DE_PASSE: 'code-de-test-1' }), partiel = ouvrir({ MOT_DE_PASSE: 'code-de-test-1', SYLOB_URL_: 'x', SYLOB_SECRET: 'secret-tres-prive' });
+await Promise.all([cloud, forterro, vide, partiel].map(s => s.listen()));
+after(async () => { await Promise.all([cloud, forterro, vide, partiel].map(s => s.close())); faux.close(); });
 
 async function tester(s, code = 'code-de-test-1') {
   const c = await s.fetch('/connexion', { method: 'POST', body: new URLSearchParams({ code }).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
@@ -37,6 +37,10 @@ async function tester(s, code = 'code-de-test-1') {
 }
 
 test('sans réglage, le test dit ce qui manque', async () => assert.ok((await tester(vide)).reglages.includes('SYLOB_URL')));
+test('les réglages vus sont listés par leur nom seulement', async () => {
+  const r = await tester(partiel);
+  assert.deepEqual(r.vus, ['SYLOB_SECRET', 'SYLOB_URL_']);
+});
 test('un invité ne peut pas tester la liaison', async () => assert.equal((await tester(cloud, 'invite-1')).statut, 403));
 test('Cloud : refus d’authentification expliqué', async () => { mode = 'refus'; assert.match((await tester(cloud)).acces, /refusée/); mode = 'normal'; });
 test('Cloud : lecture, pages suivantes et colonnes manquantes', async () => {
