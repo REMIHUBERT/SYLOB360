@@ -15,6 +15,7 @@
                    SYLOB_SOCIETE       unité de persistance
 
    Documentation : https://forterro-fwe.atlassian.net/wiki/spaces/S9KB/pages/31040241
+   Accès MyForterro : https://forterro-fwe.atlassian.net/wiki/spaces/S9KB/pages/1167523844
    ===================================================================== */
 const COLONNES = {
   commandes: ['NumeroCommande', 'NumeroLigne', 'ReferenceAchat', 'CodeArticle', 'Designation', 'Quantite', 'PrixUnitaireHT', 'DateLivraison', 'Etat'],
@@ -79,8 +80,8 @@ async function requeteSylob(env, code) {
     const r = await joindre(u, { headers: { accept: 'application/json', authorization: 'Bearer ' + await jetonSylob(env) } }, 'Sylob');
     if (r.status === 429) throw new Refus(`Sylob limite le nombre d’appels. Réessayez dans ${parseInt(r.headers.get('retry-after')) || 60} secondes.`, 502);
     if (r.status >= 300 && r.status < 400) throw new Refus('Sylob renvoie vers une autre page. Vérifiez SYLOB_URL.', 502);
-    if (r.status === 401) { jeton = null; throw new Refus('Sylob refuse l’accès (code 401). Vérifiez que l’identifiant correspond à cette société.', 502); }
-    if (r.status === 403) throw new Refus('Accès interdit (code 403). L’utilisateur ou l’application doit avoir le droit d’exécuter la requête.', 502);
+    if (r.status === 401) { jeton = null; throw new Refus('Sylob refuse l’accès (code 401). Vérifiez que SYLOB_URL et l’application appelée désignent la même société.', 502); }
+    if (r.status === 403) throw new Refus('Accès interdit (code 403). L’application doit avoir un rôle qui permet d’exécuter la requête. Si c’est le cas, vérifiez aussi la licence API.', 502);
     if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). Vérifiez le code de la requête.`, 502);
     let d; try { d = await r.json(); } catch { throw new Refus('La réponse de Sylob n’est pas au format attendu (JSON).', 502); }
     lignes.push(...lignesSylob(d).map(propre));
