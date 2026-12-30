@@ -40,8 +40,8 @@ main{padding:clamp(18px,2vw,28px) clamp(16px,3vw,40px) 72px;max-width:1240px}
 .puces button:hover{border-color:var(--ink)}.puces button[aria-pressed=true]{background:var(--tint);border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .fresh{background:var(--tint);box-shadow:-14px 0 var(--tint),14px 0 var(--tint)}
 /* Liste : une commande par ligne, le statut au bout */
-.liste{container-type:inline-size;border:1px solid var(--rule);border-radius:10px;overflow:hidden;--po:112px;--cr:96px;--co: }.liste.sansref{--po: }.liste.sanscree{--cr: }.liste.aveccom{--co:minmax(0,1fr)}
-.order,.entete{display:grid;grid-template-columns:104px minmax(0,1fr) var(--co) var(--po) var(--cr) 96px 112px 132px;gap:0 16px;align-items:center;padding:0 16px}
+.liste{container-type:inline-size;border:1px solid var(--rule);border-radius:10px;overflow:hidden;--po:112px;--cr:96px;--co: ;--dc: }.liste.avecdocs{--dc:164px}.liste.sansref{--po: }.liste.sanscree{--cr: }.liste.aveccom{--co:minmax(0,1fr)}
+.order,.entete{display:grid;grid-template-columns:104px minmax(0,1fr) var(--co) var(--po) var(--cr) 96px 112px 132px var(--dc);gap:0 16px;align-items:center;padding:0 16px}
 .sansref .po,.sanscree .cr{display:none}
 .entete{min-height:36px;background:var(--tint);color:var(--soft);font-size:14px;font-weight:600}
 .order{position:relative;min-height:44px;border-top:1px solid var(--rule)}
@@ -125,3 +125,7 @@ nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid 
 .docsc{display:grid;justify-items:start}.serre .doc{min-height:26px;padding:0;font-size:15px}
 @media(max-width:600px){.stack td:has(.docsc:empty){display:none}.docs li:has(.doc)>span{width:100%}.docsc{justify-items:end}.stack .doc{min-height:40px}.docs li:has(.doc){flex-wrap:wrap;gap:0 14px;justify-content:flex-start}}
 .err{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:55vh;overflow:auto;background:#f4f6fa;padding:12px}
+/* Documents d'une commande, au bout de sa ligne ; dessous quand la place manque */
+.order .dc{position:relative;z-index:1;pointer-events:none}.order .dc .doc,.order .dc a{pointer-events:auto}.dc a{font-size:15px}.dc .docsc{padding:5px 0}.dc .doc{min-height:26px;padding:0;font-size:15px}.dc .doc>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dc .doc:focus-visible{outline-offset:-3px}
+@container(max-width:1080px){.liste.avecdocs{--dc: }.liste.avecdocs .order,.liste.avecdocs .entete{--dc: }.entete .dc,.order .dc:empty{display:none}.order .dc{grid-column:1/-1}.order:has(.docsc){padding-top:6px}.dc .docsc{display:flex;flex-wrap:wrap;gap:0 20px;padding:0 0 6px}}
+@container(max-width:520px){.order .dc{order:7}.dc .doc{min-height:40px}}

@@ -1,6 +1,7 @@
 # Versions
 
 ## 2.0.2
+- Les documents se téléchargent en bout de ligne dans les trois listes : la colonne « Documents » des factures et des livraisons existe aussi pour les commandes. Sur écran étroit, ils passent sous la commande.
 - Quand Sylob refuse un téléchargement ou un dépôt, le présentateur voit la réponse complète de Sylob et les identifiants envoyés. Le client garde un message simple.
 - Si le téléchargement direct échoue, un second essai demande le même fichier en base64, l'autre voie de la documentation Sylob.
 
