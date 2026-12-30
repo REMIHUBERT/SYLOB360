@@ -127,9 +127,19 @@ const commandeSylob=o=>{const suivi=o.lignes.some(l=>l.liv>0||l.livs?.length);re
   ${commentaire(o)}${o.total===null?'':`<p class="total" style="margin-top:20px"><span>Total HT</span><b class="num">${eur(o.total)}</b></p>`}`};
 // Commentaire général : visible si la requête le donne, modifiable jusqu'à la livraison si l'action est paramétrée
 const COM_MAX=2000;
-const commentaire=o=>{if(o.com===null||o.com===undefined)return'';const libre=S.ecriture&&(o.st===0||o.st===1),d=S.draft.com;
- if(!libre||d?.id!==o.id)return o.com||libre?`<section class="com"><h2>Commentaire</h2>${o.com?`<p class="txt">${esc(o.com)}</p>`:'<p class="sub">Aucun commentaire pour le moment.</p>'}${libre?`<button id="com-ouvrir" data-com="${esc(o.id)}">${o.com?'Modifier le commentaire':'Ajouter un commentaire'}</button>`:''}</section>`:'';
- return`<section class="com"><h2>Commentaire</h2><form id="fcom">${o.com!==d.avant?`<div class="alerte"><b>Ce commentaire a changé pendant votre saisie.</b> Texte actuel :<p class="txt">${esc(o.com)||'(vide)'}</p>Enregistrer le remplacera par le vôtre.</div>`:''}<label for="com">Votre commentaire pour la commande ${esc(o.id)}</label><textarea id="com" rows="4" maxlength="${COM_MAX}">${esc(d.txt)}</textarea><p class="sub">Il sera enregistré dans la commande et lu par l’entreprise.</p><div class="acts"><button class="go">Enregistrer</button><button type="button" id="com-non">Annuler</button></div></form></section>`};
+const libre=o=>S.ecriture&&o.com!==null&&o.com!==undefined&&(o.st===0||o.st===1);
+const saisieCom=(o,n)=>{const d=S.draft.com;return`<form id="fcom">${o.com!==d.avant?`<div class="alerte"><b>Ce commentaire a changé pendant votre saisie.</b> Texte actuel :<p class="txt">${esc(o.com)||'(vide)'}</p>Enregistrer le remplacera par le vôtre.</div>`:''}<label for="com">Votre commentaire pour la commande ${esc(o.id)}</label><textarea id="com" rows="${n}" maxlength="${COM_MAX}">${esc(d.txt)}</textarea><p class="sub">Il sera enregistré dans la commande et lu par l’entreprise.</p><div class="acts"><button class="go">Enregistrer</button><button type="button" id="com-non">Annuler</button></div></form>`};
+const saisie=o=>libre(o)&&S.draft.com?.id===o.id;
+const commentaire=o=>saisie(o)?`<section class="com"><h2>Commentaire</h2>${saisieCom(o,4)}</section>`:o.com||libre(o)?`<section class="com"><h2>Commentaire</h2>${o.com?`<p class="txt">${esc(o.com)}</p>`:'<p class="sub">Aucun commentaire pour le moment.</p>'}${libre(o)?`<button id="com-ouvrir" data-com="${esc(o.id)}">${o.com?'Modifier le commentaire':'Ajouter un commentaire'}</button>`:''}</section>`:'';
+// Dans la liste : une colonne sur grand écran ; ailleurs, un bouton et une ligne dessous s'il y a un texte
+const ICO={mod:'<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14l.8-3.4 8.3-8.3a1.2 1.2 0 0 1 1.7 0l.9.9a1.2 1.2 0 0 1 0 1.7l-8.3 8.3z"/></svg>',plus:'<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'};
+const celluleCom=o=>{const t=o.com?`<span class="ctx">${esc(o.com)}</span>`:'';
+ return libre(o)?`<button class="co${o.com?'':' vide'}" id="com-l-${esc(o.id)}" data-com="${esc(o.id)}" title="${esc(o.com||'Ajouter un commentaire')}" aria-label="${o.com?'Modifier':'Ajouter'} le commentaire de la commande ${esc(o.id)}${o.com?' : '+esc(o.com):''}">${ICO[o.com?'mod':'plus']}${t||'<span class="ctx">Ajouter</span>'}</button>`:`<span class="co" title="${esc(o.com)}">${t}</span>`};
+const focusCom=id=>($('com-ouvrir')||$('com-l-'+id))?.focus({preventScroll:true});
+function ouvrirCom(id){const d=S.draft.com,av=d&&d.id!==id&&d.txt!==d.avant&&cmd(d.id);
+ // Une saisie non enregistrée ailleurs n'est jamais jetée en silence
+ if(av&&libre(av)){toast(`Enregistrez ou annulez d’abord le commentaire de la commande ${av.id}.`);if(!$('com'))go('commande-'+encodeURIComponent(av.id));return $('com')?.focus()}
+ const o=cmd(id);S.draft.com={id:o.id,avant:o.com,txt:o.com};vue();$('com').focus()}
 // Compteurs par statut, qui servent aussi de filtre
 const COUL=['var(--blue)','var(--yellow)','var(--turquoise)','var(--ink)'];
 const cle=o=>o.partiel?'p':String(o.st);
@@ -139,7 +149,7 @@ const puces=()=>{const n=v=>S.orders.filter(o=>v==='toutes'||cle(o)===v).length,
 // Pour chaque liste : la valeur de chaque colonne. Par défaut, du plus récent au plus ancien.
 const rang=o=>o.st===null?null:o.partiel?1.5:o.st;
 const TRIS={
- c:{cree:o=>o.cree,id:o=>String(o.id),des:o=>o.des,po:o=>o.po,due:o=>o.due,montant,statut:rang},
+ c:{cree:o=>o.cree,id:o=>String(o.id),des:o=>o.des,po:o=>o.po,due:o=>o.due,montant,statut:rang,com:o=>o.com},
  b:{date:b=>b.date,id:b=>b.id,cdes:b=>b.cdes[0],des:b=>b.lignes[0].des,fac:b=>b.f},
  f:{date:f=>f.date,id:f=>f.id,cdes:f=>f.cdes[0],bl:f=>f.bl?.[0],due:f=>f.due,ht:f=>f.ht,ttc:f=>f.ttc,reg:f=>f.reg}};
 const CHOIX={
@@ -154,8 +164,9 @@ const entete=(q,k,t)=>{const [c,s]=tri(q),on=c===k;return`<button class="th" id=
 const choixTri=q=>{const v=tri(q).join(':'),l=CHOIX[q];return`<select class="tri" id="tri-${q}" aria-label="Trier">${(l.some(x=>x[0]===v)?l:[[v,'Autre tri'],...l]).map(([x,t])=>`<option value="${x}" ${x===v?'selected':''}>${t}</option>`).join('')}</select>`};
 function changerTri(q,v,foc){S.tri[q]=v;save();vue();$(foc)?.focus({preventScroll:true})}
 function liste(){const q=(S.draft.q||'').toLowerCase().trim();
- const l=trier('c',S.orders).filter(o=>S.filt.o==='toutes'||S.filt.o===cle(o)).filter(o=>!q||[o.id,o.po,o.ref,o.des].join(' ').toLowerCase().includes(q));
- return l.length?`<div class="liste num${S.orders.some(o=>o.po)?'':' sansref'}${S.orders.some(o=>o.cree)?'':' sanscree'}"><div class="entete">${[['id','Commande',''],['des','Désignation',''],['po','Réf. achat','po'],['cree','Créée le','cr'],['due','Livraison',''],['montant','Total HT','m'],['statut','Statut','e']].map(([k,t,c])=>`<span class="${c}">${entete('c',k,t)}</span>`).join('')}</div>${l.map(o=>`<a class="order ${S.fresh==='o'+o.id?'fresh':''}" href="${lienCmd(o.id)}"><span class="n">${esc(o.id)}</span><span class="t" title="${esc(o.des)}">${esc(o.des)}${ou(o.qty,q=>` <em>× ${nb(q)}</em>`)}</span><span class="po">${esc(o.po||'')}</span><span class="cr">${ou(o.cree,fc)}</span><span class="l">${ou(o.due,fc)}</span><span class="m">${ou(montant(o),eur)}</span><span class="e">${statut(o)}</span></a>`).join('')}</div>`:'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Toutes ».</p>'}
+ const l=trier('c',S.orders).filter(o=>S.filt.o==='toutes'||S.filt.o===cle(o)).filter(o=>!q||[o.id,o.po,o.ref,o.des,o.com].join(' ').toLowerCase().includes(q));
+ const avec=S.orders.some(o=>o.com!==null&&o.com!==undefined);
+ return l.length?`<div class="liste num${avec?' aveccom':''}${S.orders.some(o=>o.po)?'':' sansref'}${S.orders.some(o=>o.cree)?'':' sanscree'}"><div class="entete">${[['id','Commande',''],['des','Désignation',''],avec&&['com','Commentaire','co'],['po','Réf. achat','po'],['cree','Créée le','cr'],['due','Livraison',''],['montant','Total HT','m'],['statut','Statut','e']].filter(Boolean).map(([k,t,c])=>`<span class="${c}">${entete('c',k,t)}</span>`).join('')}</div>${l.map(o=>`<div class="order ${S.fresh==='o'+o.id?'fresh':''}"><a class="n" href="${lienCmd(o.id)}">${esc(o.id)}</a><span class="t" title="${esc(o.des)}">${esc(o.des)}${ou(o.qty,q=>` <em>× ${nb(q)}</em>`)}</span>${avec?celluleCom(o):''}<span class="po">${esc(o.po||'')}</span><span class="cr">${ou(o.cree,fc)}</span><span class="l">${ou(o.due,fc)}</span><span class="m">${ou(montant(o),eur)}</span><span class="e">${statut(o)}</span>${avec&&o.com?`<span class="ct">${esc(o.com)}</span>`:''}</div>${saisie(o)?`<div class="com enliste">${saisieCom(o,3)}</div>`:''}`).join('')}</div>`:'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Toutes ».</p>'}
 const total=()=>{if($('tot')){const n=+$('cc-qty').value||0;$('tot').textContent=eur(cents(n*art($('cc-ref').value)[2]))}};
 const lieu=()=>{const h=location.hash.slice(1),m=h.match(/^commande-(.+)$/);let id;try{id=m&&decodeURIComponent(m[1])}catch{}
  return id&&cmd(id)?['commande',id]:V[h]&&h!=='commande'&&dispo(h)?[h]:['commandes']};
@@ -241,8 +252,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(f)montrer('f'+f.id,`Facture ${f.id} disponible pour le client.`,'factures');else montrer('o'+id,`Commande ${id} : ${etat(o).toLowerCase()}.`,'commandes')});
  if(d.tri){const [q,k]=d.tri.split(':'),[c,s]=tri(q);changerTri(q,k+':'+(c===k?-s:/^(cree|date|montant|ht|ttc)$/.test(k)?-1:1),b.id)}
  if(d.fo){S.filt.o=d.fo;$('puces').outerHTML=puces();$('list').innerHTML=liste();$('fo-'+d.fo).focus();save()}
- if(d.com){const o=cmd(d.com);S.draft.com={id:o.id,avant:o.com,txt:o.com};vue();$('com').focus()}
- if(b.id==='com-non'){delete S.draft.com;vue();$('com-ouvrir')?.focus()}
+ if(d.com)ouvrirCom(d.com);
+ if(b.id==='com-non'){const id=S.draft.com?.id;delete S.draft.com;vue();focusCom(id)}
  if(d.source)action(b,async()=>{await envoyer('erp/source',{source:d.source});S.draft.q='';S.filt.o='toutes';go('commandes');panel();toast(sylob()?(S.alerte||'Les commandes viennent maintenant de Sylob.'):'Retour aux données fictives.')});
  if(b.id==='tester')action(b,async()=>{S.liaison=await appel('erp/liaison',{});panel()});
  if(b.id==='reset')action(b,async()=>{await envoyer('erp/zero');S.vus={};S.lus=[];S.draft={};S.erpo=24117;aller();panel();toast('La démo est revenue à son point de départ.')});
@@ -252,7 +263,7 @@ document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,b=e.s
   const v=c?{ref:g('ref'),qty:+g('qty'),due:g('wish'),po:g('po')}:{title:g('title'),qty:+g('qty'),mat:g('mat'),wish:g('wish'),docs:[...$('cq-file').files].map(x=>x.name)};
   action(b,async()=>{const id=await envoyer(c?'commandes':'chiffrages',v);Object.keys(S.draft).forEach(k=>k.startsWith(c?'cc-':'cq-')&&delete S.draft[k]);if(c)S.erpo=id;
    panel();go(c?'commande-'+id:'chiffrages');toast(c?`Commande ${id} créée dans l’ERP.`:`Demande ${id} envoyée à l’atelier.`)})}
- if(f.id==='fcom')action(b,async()=>{const c=S.draft.com,o=cmd(c.id),change=await envoyer(`commandes/${encodeURIComponent(c.id)}/commentaire`,{texte:c.txt,avant:o.com}).catch(async e=>{recevoir(await appel('etat?v='+S.version));vue();throw e});delete S.draft.com;vue();panel();$('com-ouvrir')?.focus();toast(change?'Commentaire enregistré dans Sylob.':'Le commentaire n’a pas changé.')});
+ if(f.id==='fcom')action(b,async()=>{const c=S.draft.com,o=cmd(c.id),change=await envoyer(`commandes/${encodeURIComponent(c.id)}/commentaire`,{texte:c.txt,avant:o.com}).catch(async e=>{recevoir(await appel('etat?v='+S.version));vue();throw e});delete S.draft.com;vue();panel();focusCom(c.id);toast(change?'Commentaire enregistré dans Sylob.':'Le commentaire n’a pas changé.')});
  if(f.id==='fd')action(b,async()=>{const id=S.erpo,due=$('e-d').value;await envoyer(`erp/commandes/${id}/date`,{due});delete S.draft['e-d'];montrer('o'+id,`Commande ${id} : livraison prévue le ${fc(due)}.`,'commandes')});
  if(f.dataset.price)action(b,async()=>{const id=f.dataset.price;await envoyer(`erp/chiffrages/${id}/prix`,{prix:+$('p-'+id).value});delete S.draft['p-'+id];montrer('q'+id,`Prix de la demande ${id} envoyé au client.`,'chiffrages')});
  if(f.id==='fn')action(b,async()=>{await envoyer('erp/noms',{co:$('n-co').value,cl:$('n-cl').value,erp:$('n-erp').value});vue();panel();toast('Noms appliqués.')});
