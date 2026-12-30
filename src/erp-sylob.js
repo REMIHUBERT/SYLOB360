@@ -1,7 +1,8 @@
 /* =====================================================================
    LIAISON AVEC SYLOB
-   Lecture (API REST « Système d'information ») : test de liaison, commandes, livraisons et factures.
-   Écriture (API REST « Actions ») : le commentaire général d'une commande, et rien d'autre.
+   Lecture (API REST « Système d'information ») : test de liaison, commandes, livraisons, factures
+   et liste des documents.
+   API REST « Actions » : commentaire général d'une commande, téléchargement et dépôt de documents.
 
    Secrets attendus dans Cloudflare :
      SYLOB_URL                 adresse de la société, en https
@@ -10,7 +11,11 @@
      SYLOB_REQUETE_COMMANDES   code de la requête, par exemple QRY_00126
      SYLOB_REQUETE_LIVRAISONS  code de la requête (facultatif) : quantités et dates livrées
      SYLOB_REQUETE_FACTURES    code de la requête (facultatif)
-     SYLOB_ACTION_COMMENTAIRE  code de l'action (facultatif), par exemple Sylob_Action_049. Sans lui, aucune écriture.
+     SYLOB_ACTION_COMMENTAIRE  code de l'action (facultatif), par exemple Sylob_Action_049. Sans lui, commentaire non modifiable.
+     SYLOB_REQUETE_DOCUMENTS   code de la requête (facultatif) : documents des commandes, livraisons et factures
+     SYLOB_ACTION_TELECHARGER  code de l'action (facultatif) : télécharger un document de la GED
+     SYLOB_ACTION_TELEVERSER   code de l'action (facultatif) : déposer un document sur une commande
+     SYLOB_NATURE_DOCUMENT     identifiant de la nature donnée aux documents déposés (facultatif)
    puis, selon l'accès :
      MyForterro    SYLOB_APPLICATION   identifiant de l'application Sylob appelée
      Cloud         SYLOB_POOL          adresse du pool (oauth2.pool.url)
@@ -36,9 +41,9 @@ function adresse(v, nom) {
   if (u.protocol !== 'https:' && u.hostname !== '127.0.0.1') throw new Refus(`${nom} doit commencer par https://.`);
   return u.href.replace(/\/+$/, '');
 }
-async function joindre(url, options, quoi) {
-  try { return await fetch(url, { ...options, redirect: 'manual', signal: AbortSignal.timeout(DELAI) }); }
-  catch (e) { throw new Refus(e.name === 'TimeoutError' ? `${quoi} ne répond pas après 15 secondes.` : `${quoi} est injoignable. Vérifiez l’adresse.`, 502); }
+async function joindre(url, options, quoi, delai = DELAI) {
+  try { return await fetch(url, { ...options, redirect: 'manual', signal: AbortSignal.timeout(delai) }); }
+  catch (e) { throw new Refus(e.name === 'TimeoutError' ? `${quoi} ne répond pas après ${delai / 1000} secondes.` : `${quoi} est injoignable. Vérifiez l’adresse.`, 502); }
 }
 
 let jetons = {};
@@ -144,13 +149,13 @@ async function lireLivraisons(env, commandes) {
   if (!env.SYLOB_REQUETE_LIVRAISONS) return { livraisons: null, souci: null };
   try {
     const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_LIVRAISONS.trim());
-    if (!lignes.length) return { livraisons: new Map(), souci: null };
+    if (!lignes.length) return { livraisons: new Map(), souci: null, lignes };
     const c = colonnesLivraison(lignes), manque = Object.keys(ATTENDUES).filter(k => !c[k]).map(k => ATTENDUES[k]);
     if (manque.length) throw new Refus(`il manque la colonne ${manque.join(', ')} dans leur requête.`);
     if (commandes.length && !colonneLien(commandes)) throw new Refus('il manque la colonne IdentifiantInterneLigne dans la requête des commandes.');
     // Une lecture coupée donnerait des quantités livrées fausses
     if (suite) throw new Refus('leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.');
-    return { livraisons: livraisonsParLigne(lignes), souci: null };
+    return { livraisons: livraisonsParLigne(lignes), souci: null, lignes };
   } catch (e) {
     if (!(e instanceof Refus)) throw e;
     return { livraisons: null, souci: 'Quantités livrées non affichées : ' + e.message };
@@ -211,12 +216,12 @@ async function lireFactures(env) {
   if (!code) return { liste: null, parLivraison: null, souci: null };
   try {
     const { lignes, suite } = await requeteSylob(env, code.trim());
-    if (!lignes.length) return { liste: [], parLivraison: new Map(), souci: null };
+    if (!lignes.length) return { liste: [], parLivraison: new Map(), souci: null, lignes };
     const c = colonnesFacture(lignes);
     if (!c.numero) throw new Refus('il manque la colonne NumeroFacture dans leur requête.');
     const { liste, parLivraison } = facturesSylob(lignes);
-    if (suite) return { liste, parLivraison: null, souci: 'Factures incomplètes : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.' };
-    return { liste, parLivraison, souci: parLivraison ? null : 'Facturation par livraison non affichée : il manque la colonne IdentifiantLigneLivraison dans la requête des factures.' };
+    if (suite) return { liste, parLivraison: null, lignes, souci: 'Factures incomplètes : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.' };
+    return { liste, parLivraison, lignes, souci: parLivraison ? null : 'Facturation par livraison non affichée : il manque la colonne IdentifiantLigneLivraison dans la requête des factures.' };
   } catch (e) {
     if (!(e instanceof Refus)) throw e;
     return { liste: null, parLivraison: null, souci: 'Factures non affichées : ' + e.message };
@@ -226,27 +231,30 @@ async function lireFactures(env) {
 /* ---------- Écriture du commentaire général d'une commande ---------- */
 const COMMENTAIRE_MAX = 2000, ECRITURES_PAR_MINUTE = 10;
 const colonneCommentaire = lignes => trouver(lignes, [/comment.*general|general.*comment/], [/comment/, /ligne|intern|livr|article|fact/], [/^(note|observation)s?(generale?s?)?$/]);
-const colonneIdCommande = lignes => trouver(lignes, [/^id.*(commande|cde)/, /ligne|client|article|livr|fact/], [/^id(entifiant)?(interne|technique)?$/]);
+const colonneIdCommande = lignes => trouver(lignes, [/^id.*(commande|cde)/, /ligne|client|article|livr|fact/], [/^id(entifiant)?(interne|technique|unique)?$/], [/^id.*(doc|piece|unique)/, /ligne/]);
 const texteSimple = v => String(v ?? '').replace(/\r\n?/g, '\n').trim();
 const lignesDe = (lignes, id) => lignes.filter(l => String(l.NumeroCommande ?? '').trim() === id);
 // La requête répète le commentaire sur chaque ligne de la commande
 const commentaireDe = (lignes, col, id) => lignesDe(lignes, id).map(l => texteSimple(l[col])).find(Boolean) || '';
 
-async function actionSylob(env, operation, corps) {
-  const code = env.SYLOB_ACTION_COMMENTAIRE.trim();
-  if (!/^[\w-]+$/.test(code)) throw new Refus('SYLOB_ACTION_COMMENTAIRE ne doit contenir que des lettres, chiffres, tirets et soulignés.');
+async function appelerAction(env, nom, operation, corps, delai) {
+  const code = env[nom].trim();
+  if (!/^[\w-]+$/.test(code)) throw new Refus(nom + ' ne doit contenir que des lettres, chiffres, tirets et soulignés.');
   const headers = { accept: 'application/json', authorization: 'Bearer ' + await jetonSylob(env, 'rest_write') };
   if (corps) headers['content-type'] = 'application/json';
-  const r = await joindre(`${adresse(env.SYLOB_URL, 'SYLOB_URL')}/rest/v2/action/${code}/${operation}`, { method: corps ? 'POST' : 'GET', headers, body: corps && JSON.stringify(corps) }, 'Sylob');
+  const r = await joindre(`${adresse(env.SYLOB_URL, 'SYLOB_URL')}/rest/v2/action/${code}/${operation}`, { method: corps ? 'POST' : 'GET', headers, body: corps && JSON.stringify(corps) }, 'Sylob', delai);
+  if (operation === 'executeDownload' && r.ok && !/json/.test(r.headers.get('content-type') || '')) return r;
   const d = await r.json().catch(() => null), dit = [d?.errors, d?.status?.warnings, d?.status?.messages].flat().map(x => x?.message ?? x).filter(x => typeof x === 'string').join(' ').slice(0, 400);
   if (r.status === 429) throw new Refus('Sylob limite le nombre d’appels. Réessayez dans une minute.', 502);
   if (r.status === 401 || r.status === 403) { jetons = {}; throw new Refus(`Sylob refuse l’accès aux actions (code ${r.status}). Vérifiez que l’application a une licence de type « API » et un rôle qui permet l’écriture. ${dit}`.trim(), 502); }
   if (r.status === 404) throw new Refus(`Sylob ne connaît pas l’action ${code}, ou l’élément à modifier (code 404). ${dit}`.trim(), 502);
   if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). ${dit}`.trim(), 502);
   // Une donnée verrouillée par un utilisateur de Sylob revient en 200, avec success à false
-  if (d?.status?.success !== true) throw new Refus(`Sylob n’a pas exécuté l’action. ${dit}`.trim(), 502);
+  // La description d'une action de téléchargement ne porte pas de statut
+  if (d?.status?.success !== true && !(operation === 'describe' && d?.schema && d.status?.success !== false)) throw new Refus(`Sylob n’a pas exécuté l’action. ${dit}`.trim(), 502);
   return d;
 }
+const actionSylob = (env, operation, corps) => appelerAction(env, 'SYLOB_ACTION_COMMENTAIRE', operation, corps);
 // L'action décrit elle-même les champs qu'elle modifie : on y cherche le commentaire, sans supposer son nom
 async function champCommentaire(env) {
   const d = await actionSylob(env, 'describe'), a = d.action || {}, champs = d.schema?.properties?.listeInstance?.items?.properties;
@@ -312,18 +320,173 @@ async function garderCommentaire(db, id, com) {
   await db.batch([db.prepare('UPDATE sylob SET donnees = ? WHERE id = 1 AND donnees = ?').bind(JSON.stringify(d), l.donnees), db.prepare('UPDATE etat SET version = version + 1 WHERE id = 1')]);
 }
 
+/* ---------- Documents de la GED ---------- */
+// Un document peut être lié à une commande, une livraison ou une facture. On reconnaît la colonne du lien
+// à ses valeurs (celles des identifiants lus dans les trois autres requêtes), pas à son nom.
+const valeurs = (l, col) => String(l[col] ?? '').trim();
+function reperes({ commandes = [], livraisons = [], factures = [] }) {
+  const ids = new Map(), numeros = new Map();
+  const noter = (m, v, t, id) => { if (!v || !id) return; const l = m.get(v) || m.set(v, []).get(v); if (!l.some(x => x.t === t && x.id === id)) l.push({ t, id }); };
+  const lb = colonnesLivraison(livraisons), lf = colonnesFacture(factures);
+  for (const [t, lignes, num, lien, non] of [
+    ['c', commandes, 'NumeroCommande', null, /client|article|livr|fact/],
+    ['b', livraisons, lb.numero, lb.lien, /commande|cde|client|article|fact/],
+    ['f', factures, lf.numero, lf.lien, /commande|cde|livr|bl|client|article/],
+  ]) {
+    const cols = [...new Set(lignes.flatMap(Object.keys))].filter(k => /^id/.test(nomSimple(k)) && k !== lien && !non.test(nomSimple(k)));
+    for (const l of lignes) {
+      const id = valeurs(l, num);
+      for (const k of cols) if (valeurs(l, k).length > 3) noter(ids, valeurs(l, k), t, id);
+      noter(numeros, id, t, id);
+    }
+  }
+  return { ids, numeros };
+}
+function colonnesDocument(lignes, rep) {
+  const noms = [...new Set(lignes.flatMap(Object.keys))];
+  let table = rep.ids, liens = noms.filter(k => lignes.some(l => table.has(valeurs(l, k))));
+  if (!liens.length) { table = rep.numeros; liens = noms.filter(k => /^(num|n$|code|ref)/.test(nomSimple(k)) && lignes.some(l => table.has(valeurs(l, k)))); }
+  const reste = lignes.map(l => Object.fromEntries(Object.entries(l).filter(([k]) => !liens.includes(k))));
+  const fichier = trouver(reste, [/^id.*(ged|fichier)/], [/^id.*(doc|piece)/, /nature|type/], [/^id/, /nature|type|commande|cde|livr|bl|fact|client|ligne/]);
+  return { table, liens, fichier,
+    nom: trouver(reste, [/nom.*(doc|fichier)|(doc|fichier).*nom|^nom$/, /^id|nature|type/], [/^(fichier|document|libelle|titre|designation|intitule)/, /nature|type/]),
+    nature: trouver(reste, [/nature|type|categorie/, /^id/]), date: trouver(reste, [/^date/]) };
+}
+const DOCUMENTS_MAX = 1000;
+// { c: { numéro de commande: [documents] }, b: { bon }, f: { facture } }
+function documentsSylob(lignes, rep) {
+  const c = colonnesDocument(lignes, rep), docs = { c: {}, b: {}, f: {} };
+  let rattaches = 0;
+  for (const l of lignes) {
+    const f = valeurs(l, c.fichier), cibles = c.liens.flatMap(k => c.table.get(valeurs(l, k)) || []);
+    if (!f || !cibles.length || rattaches >= DOCUMENTS_MAX) continue;
+    rattaches++;
+    const d = { f, nom: valeurs(l, c.nom) || 'Document', nature: valeurs(l, c.nature), date: dateSylob(l[c.date]) };
+    for (const { t, id } of cibles) { const x = docs[t][id] ||= []; if (!x.some(y => y.f === f)) x.push(d); }
+  }
+  return { docs, rattaches, c };
+}
+async function lireDocuments(env, brut) {
+  if (!env.SYLOB_REQUETE_DOCUMENTS) return { docs: null, souci: null };
+  try {
+    const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_DOCUMENTS.trim()), { docs, c } = documentsSylob(lignes, reperes(brut));
+    if (lignes.length && !c.fichier) throw new Refus('il manque la colonne IdentifiantDocument dans leur requête.');
+    return { docs, souci: suite ? 'Documents incomplets : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.' : null };
+  } catch (e) {
+    if (!(e instanceof Refus)) throw e;
+    return { docs: null, souci: 'Documents non affichés : ' + e.message };
+  }
+}
+async function testerDocuments(env, brut) {
+  if (!env.SYLOB_REQUETE_DOCUMENTS) return { absente: true };
+  try {
+    const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_DOCUMENTS.trim()), { docs, rattaches, c } = documentsSylob(lignes, reperes(brut));
+    const nb = t => Object.values(docs[t]).reduce((a, l) => a + l.length, 0);
+    return { nombre: lignes.length, suite, recues: [...new Set(lignes.flatMap(Object.keys))], exemple: lignes[0],
+      manquantes: lignes.length ? [[c.fichier, 'IdentifiantDocument'], [c.nom, 'NomDocument']].filter(([v]) => !v).map(([, n]) => n) : [],
+      utilisees: [...c.liens, c.fichier, c.nom, c.nature, c.date].filter(Boolean), documents: { rattaches, liens: c.liens, c: nb('c'), b: nb('b'), f: nb('f') } };
+  } catch (e) { if (!(e instanceof Refus)) throw e; return { erreur: e.message }; }
+}
+// Décrit les deux actions, sans rien écrire
+async function testerFichiers(env, brut) {
+  const essai = async fn => { try { return await fn(); } catch (e) { if (!(e instanceof Refus)) throw e; return { erreur: e.message }; } };
+  const { results } = await env.DB.prepare('SELECT quand, commande, nom, taille, role, resultat FROM depots ORDER BY id DESC LIMIT 10').all();
+  return {
+    telecharger: env.SYLOB_ACTION_TELECHARGER ? await essai(async () => { await decrireTelechargement(env); return { bon: true }; }) : null,
+    televerser: env.SYLOB_ACTION_TELEVERSER ? await essai(async () => { const { entite } = await decrireDepot(env); return { bon: true, entite, id: colonneIdCommande(brut.commandes || []) }; }) : null,
+    historique: results,
+  };
+}
+async function decrireTelechargement(env) {
+  const d = await appelerAction(env, 'SYLOB_ACTION_TELECHARGER', 'describe');
+  if (!d.schema?.properties?.idDocument) throw new Refus('Cette action n’est pas de type « Téléchargement d’un document de la GED ».', 502);
+}
+async function decrireDepot(env) {
+  const d = await appelerAction(env, 'SYLOB_ACTION_TELEVERSER', 'describe'), a = d.action || {}, champs = d.schema?.properties || {}, requis = d.schema?.required || [];
+  if (!champs.file) throw new Refus('Cette action n’est pas de type « Téléversement de document ».', 502);
+  const entite = a.entity || champs.idInstanceEntite?.entity || '';
+  if (!champs.idInstanceEntite || !/commande/i.test(entite) || /achat|fourn/i.test(entite)) throw new Refus(`Cette action ne dépose pas sur une commande client (entité : ${entite || 'aucune'}).`, 502);
+  if (requis.includes('idNatureDocument') && !env.SYLOB_NATURE_DOCUMENT) throw new Refus('Cette action exige une nature de document. Ajoutez son identifiant dans SYLOB_NATURE_DOCUMENT.', 502);
+  return { entite, nature: !!champs.idNatureDocument };
+}
+
+const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', heic: 'image/heic', tif: 'image/tiff', tiff: 'image/tiff', txt: 'text/plain', csv: 'text/csv',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  ...Object.fromEntries(['dxf', 'dwg', 'stp', 'step', 'igs', 'iges', 'stl'].map(x => [x, 'application/octet-stream'])) };
+const FICHIER_MAX = 10 * 1024 * 1024, DEPOTS_PAR_MINUTE = 10, DELAI_FICHIER = 60000;
+const extension = n => (n.match(/\.([a-z0-9]{1,5})$/i)?.[1] || '').toLowerCase();
+const nomPropre = v => String(v ?? '').normalize('NFC').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069;,:*?"<>|%#]/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '');
+
+// Seulement un document déjà affiché dans l'espace client : un identifiant deviné ne donne rien
+async function telechargerDocument(env, f) {
+  const { S } = await lireEtat(env), d = S.docs && Object.values(S.docs).flatMap(t => Object.values(t)).flat().find(x => x.f === f);
+  if (S.source !== 'sylob' || !d || !env.SYLOB_ACTION_TELECHARGER) throw new Refus('Document introuvable.', 404);
+  const r = await appelerAction(env, 'SYLOB_ACTION_TELECHARGER', 'executeDownload', { idDocument: f }, DELAI_FICHIER);
+  if (!(r instanceof Response)) throw new Refus('Sylob n’a pas renvoyé de fichier.', 502);
+  // Le nom donné par la requête peut ne pas avoir d'extension
+  let nom = nomPropre(d.nom) || 'document';
+  if (!(extension(nom) in TYPES)) {
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim(), autre = nomPropre((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/i)?.[1]);
+    const ext = extension(autre) || Object.keys(TYPES).find(k => TYPES[k] === type && type !== 'application/octet-stream');
+    if (ext && ext !== extension(nom)) nom += '.' + ext;
+  }
+  return { flux: r.body, nom, type: TYPES[extension(nom)] || 'application/octet-stream' };
+}
+
+function base64(octets) {
+  if (octets.toBase64) return octets.toBase64();
+  let t = ''; for (let i = 0; i < octets.length; i += 32766) t += btoa(String.fromCharCode(...octets.subarray(i, i + 32766)));
+  return t;
+}
+async function deposerDocument(env, id, req, role) {
+  if (!env.SYLOB_ACTION_TELEVERSER) throw new Refus('Le dépôt de documents n’est pas activé.', 409);
+  let nom; try { nom = nomPropre(decodeURIComponent(req.headers.get('x-nom') || '')); } catch { throw new Refus('Nom de fichier refusé.'); }
+  const ext = extension(nom);
+  if (!nom || nom.length > 120) throw new Refus('Le nom du fichier est vide ou trop long.');
+  if (!TYPES[ext]) throw new Refus(`Ce type de fichier n’est pas accepté. Types possibles : ${Object.keys(TYPES).join(', ')}.`);
+  const trop = () => { throw new Refus('Le fichier dépasse 10 Mo.', 413); };
+  if (+req.headers.get('content-length') > FICHIER_MAX) trop();
+  const db = env.DB, { S } = await lireEtat(env);
+  if (S.source !== 'sylob' || !S.orders.some(x => String(x.id) === id)) throw new Refus('Commande introuvable.', 404);
+  if ((await db.prepare('SELECT COUNT(*) AS n FROM depots WHERE quand > ?').bind(Date.now() - 60000).first()).n >= DEPOTS_PAR_MINUTE) throw new Refus('Trop de dépôts en peu de temps. Réessayez dans une minute.', 429);
+  const octets = new Uint8Array(await req.arrayBuffer());
+  if (octets.length > FICHIER_MAX) trop();
+  if (!octets.length) throw new Refus('Ce fichier est vide.');
+  const [{ lignes }, depot] = await Promise.all([requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), decrireDepot(env)]);
+  const siennes = lignesDe(lignes, id), interne = siennes.length && valeurs(siennes[0], colonneIdCommande(lignes));
+  if (!siennes.length) throw new Refus('Commande introuvable.', 404);
+  if (!interne) throw new Refus('Il manque la colonne IdentifiantCommande dans la requête des commandes.', 502);
+  // Sylob refuse deux documents du même nom, toutes commandes confondues : le numéro de commande les distingue
+  const complet = nom.startsWith(id) ? nom : `${nomPropre(id)}_${nom}`;
+  const corps = { idInstanceEntite: interne, ...(depot.nature && env.SYLOB_NATURE_DOCUMENT && { idNatureDocument: env.SYLOB_NATURE_DOCUMENT.trim() }), file: `data:${TYPES[ext]};charset=UTF-8;filename=${complet};base64,${base64(octets)}` };
+  const { id: trace } = await db.prepare("INSERT INTO depots (quand, commande, nom, taille, role, resultat) VALUES (?, ?, ?, ?, ?, 'réponse inconnue') RETURNING id").bind(Date.now(), id, complet, octets.length, role).first();
+  const conclure = v => db.prepare('UPDATE depots SET resultat = ? WHERE id = ?').bind(v, trace).run();
+  try { await appelerAction(env, 'SYLOB_ACTION_TELEVERSER', 'execute', corps, DELAI_FICHIER); }
+  catch (e) {
+    if (e instanceof Refus && /ne répond pas|injoignable/.test(e.message)) { e.message = 'Sylob n’a pas répondu à temps. Le document a peut-être été déposé : vérifiez dans quelques secondes.'; throw e; }
+    if (e instanceof Refus) await conclure('refusé : ' + e.message);
+    if (/existe d[ée]j/i.test(e.message)) throw new Refus(`Un document nommé « ${complet} » existe déjà. Renommez votre fichier, puis déposez-le à nouveau.`, 409);
+    throw e;
+  }
+  await conclure('déposé');
+  // Relit Sylob sans attendre les 10 secondes, pour montrer le document
+  await db.prepare('UPDATE sylob SET lu = 0 WHERE id = 1').run();
+  return { nom: complet, interne };
+}
+
 async function testerSylob(env) {
   const reglages = manquesSylob(env);
   // Les noms seulement, jamais les valeurs : aide à repérer une faute de frappe
   if (reglages.length) return { reglages, vus: Object.keys(env).filter(k => /sylob/i.test(k)).sort() };
   try { await jetonSylob(env); } catch (e) { if (!(e instanceof Refus)) throw e; return { acces: e.message }; }
-  const tests = {};
+  const tests = {}, brut = {};
   let lienCommandes = null, idsCommandes = new Set(), lienLivraisons = null, idsLivraisons = new Set();
   for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['livraisons', env.SYLOB_REQUETE_LIVRAISONS], ['factures', codeFactures(env)]]) {
     if (!code) { tests[nom] = { absente: true }; continue; }
     try {
       const { lignes, suite } = await requeteSylob(env, code.trim());
       const recues = [...new Set(lignes.flatMap(Object.keys))];
+      brut[nom] = lignes;
       if (nom === 'livraisons') {
         const c = colonnesLivraison(lignes);
         if (lienLivraisons = c.ligne) idsLivraisons = new Set(lignes.map(l => String(l[c.ligne] ?? '').trim()).filter(Boolean));
@@ -355,7 +518,8 @@ async function testerSylob(env) {
       };
     } catch (e) { if (!(e instanceof Refus)) throw e; tests[nom] = { erreur: e.message }; }
   }
-  return { tests, ecriture: await testerEcriture(env, tests.commandes) };
+  tests.documents = await testerDocuments(env, brut);
+  return { tests, ecriture: await testerEcriture(env, tests.commandes), fichiers: await testerFichiers(env, brut) };
 }
 
 /* ---------- Commandes Sylob, au format des écrans ---------- */
@@ -462,8 +626,9 @@ async function rafraichirSylob(env) {
     const m = manquesSylob(env);
     if (m.length) throw new Refus('Des réglages Sylob manquent dans Cloudflare.');
     const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), [lv, fa] = await Promise.all([lireLivraisons(env, lignes), lireFactures(env)]);
-    donnees = JSON.stringify(assembler(commandesSylob(lignes, lv.livraisons, fa.parLivraison), fa.liste));
-    erreur = [suite && 'Commandes incomplètes : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.', lv.souci, fa.souci].filter(Boolean).join(' ') || null;
+    const doc = await lireDocuments(env, { commandes: lignes, livraisons: lv.lignes, factures: fa.lignes });
+    donnees = JSON.stringify({ ...assembler(commandesSylob(lignes, lv.livraisons, fa.parLivraison), fa.liste), docs: doc.docs });
+    erreur = [suite && 'Commandes incomplètes : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.', lv.souci, fa.souci, doc.souci].filter(Boolean).join(' ') || null;
     bon = Date.now();
   } catch (e) {
     if (!(e instanceof Refus)) console.error(e);
@@ -483,6 +648,6 @@ async function lireEtat(env) {
   if (S.source !== 'sylob') return { version, S };
   const quand = l.bon && l.bon < l.lu ? ` Dernière lecture réussie le ${new Date(l.bon).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}.` : '';
   // Avant la version 1.5.0, seule la liste des commandes était gardée
-  const lu = JSON.parse(l.donnees || '[]'), { orders, invoices } = Array.isArray(lu) ? { orders: lu, invoices: null } : lu;
-  return { version, S: { ...S, orders, invoices: invoices || [], factures: !!invoices, ecriture: !!env.SYLOB_ACTION_COMMENTAIRE, quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
+  const lu = JSON.parse(l.donnees || '[]'), { orders, invoices, docs } = Array.isArray(lu) ? { orders: lu, invoices: null } : lu;
+  return { version, S: { ...S, orders, invoices: invoices || [], factures: !!invoices, ecriture: !!env.SYLOB_ACTION_COMMENTAIRE, docs: docs || null, telecharger: !!env.SYLOB_ACTION_TELECHARGER, deposer: !!env.SYLOB_ACTION_TELEVERSER, quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
 }

@@ -31,6 +31,7 @@ async function preparer(db) {
     db.prepare('CREATE TABLE IF NOT EXISTS essais (ip TEXT PRIMARY KEY, nb INTEGER NOT NULL, debut INTEGER NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS sylob (id INTEGER PRIMARY KEY, lu INTEGER NOT NULL, bon INTEGER NOT NULL, donnees TEXT, erreur TEXT)'),
     db.prepare('CREATE TABLE IF NOT EXISTS commentaires (id INTEGER PRIMARY KEY, quand INTEGER NOT NULL, commande TEXT NOT NULL, avant TEXT NOT NULL, apres TEXT NOT NULL, role TEXT NOT NULL, resultat TEXT NOT NULL)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS depots (id INTEGER PRIMARY KEY, quand INTEGER NOT NULL, commande TEXT NOT NULL, nom TEXT NOT NULL, taille INTEGER NOT NULL, role TEXT NOT NULL, resultat TEXT NOT NULL)'),
     db.prepare("INSERT OR IGNORE INTO reglages VALUES ('cle', ?)").bind(hex(crypto.getRandomValues(new Uint8Array(32)))),
   ]);
   cleBase = (await db.prepare("SELECT valeur FROM reglages WHERE nom = 'cle'").first()).valeur;
@@ -77,13 +78,33 @@ function manques(env) {
 // Le prospect ne reçoit ni le journal des échanges ni le scénario
 const vuePour = (role, S) => { const { nid, ...v } = S; if (role !== 'erp') { delete v.log; delete v.sc; } return { source: 'fictif', alerte: null, ...v, catalogue: CATALOGUE }; };
 
+// Le détail d'un refus de Sylob peut citer un réglage ou un utilisateur : réservé au côté ERP
+async function discret(role, texte, fn) {
+  try { return await fn(); }
+  catch (e) { if (e instanceof Refus && e.statut === 502 && role !== 'erp' && !/pas répondu à temps/.test(e.message)) throw new Refus(texte + ' Réessayez dans un instant.', 502); throw e; }
+}
+const morceau = v => { try { return decodeURIComponent(v); } catch { throw new Refus('Adresse inconnue.', 404); } };
+
 async function api(req, env, url, role) {
   const erp = connecteur(env), p = url.pathname.slice(5);
   if (req.method === 'GET' && p === 'etat') {
     const { version, S } = await lireEtat(env);
     return json(url.searchParams.get('v') === String(version) ? { version, role } : { version, role, S: vuePour(role, S) });
   }
+  if (req.method === 'GET' && p.startsWith('documents/')) {
+    const { flux, nom, type } = await discret(role, 'Le document n’a pas pu être téléchargé.', () => telechargerDocument(env, morceau(p.slice(10))));
+    // Toujours enregistré, jamais ouvert dans la page
+    return new Response(flux, { headers: { ...SECURITE, 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(nom).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))}` } });
+  }
   if (req.method !== 'POST') throw new Refus('Adresse inconnue.', 404);
+  // Dépôt d'un fichier : octets bruts, nom dans un en-tête qu'un autre site ne peut pas ajouter
+  const dep = p.match(/^commandes\/([^/]+)\/documents$/);
+  if (dep && req.headers.has('x-nom') && req.headers.get('content-type') === 'application/octet-stream') {
+    const id = morceau(dep[1]), { nom, interne } = await discret(role, 'Le document n’a pas pu être déposé.', () => deposerDocument(env, id, req, role));
+    await erp.noterEcriture(`Le portail dépose « ${nom} » sur la commande ${id} dans Sylob.`, `POST /rest/v2/action/${env.SYLOB_ACTION_TELEVERSER.trim()}/execute`, { idInstanceEntite: interne, file: `data:…;filename=${nom};base64,…` }, 10);
+    const { version, S } = await lireEtat(env);
+    return json({ version, role, S: vuePour(role, S), resultat: nom });
+  }
   // Un autre site ne peut pas envoyer ce type de contenu à la place de l'utilisateur
   if (!(req.headers.get('content-type') || '').startsWith('application/json')) throw new Refus('Format refusé.', 415);
   const brut = await req.text();
@@ -103,11 +124,8 @@ async function api(req, env, url, role) {
   // Seule écriture dans Sylob : le commentaire général d'une commande
   const com = p.match(/^commandes\/([^/]+)\/commentaire$/);
   if (com) {
-    let id; try { id = decodeURIComponent(com[1]); } catch { throw new Refus('Adresse inconnue.', 404); }
-    let resultat;
-    try { resultat = await ecrireCommentaire(env, id, b, role); }
-    // Le détail d'un refus de Sylob peut citer un réglage ou un utilisateur : réservé au côté ERP
-    catch (e) { if (e instanceof Refus && e.statut === 502 && role !== 'erp' && !/pas répondu à temps/.test(e.message)) throw new Refus('Le commentaire n’a pas pu être enregistré. Réessayez dans un instant.', 502); throw e; }
+    const id = morceau(com[1]);
+    const resultat = await discret(role, 'Le commentaire n’a pas pu être enregistré.', () => ecrireCommentaire(env, id, b, role));
     if (resultat.change) await erp.noterEcriture(`Le portail modifie le commentaire de la commande ${id} dans Sylob.`, `POST /rest/v2/action/${env.SYLOB_ACTION_COMMENTAIRE.trim()}/execute`, { listeInstance: [{ identifiant: resultat.identifiant, [resultat.champ]: resultat.apres }], ancien_commentaire: resultat.avant });
     const { version, S } = await lireEtat(env);
     return json({ version, role, S: vuePour(role, S), resultat: resultat.change });

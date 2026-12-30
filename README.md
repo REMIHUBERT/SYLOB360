@@ -25,7 +25,7 @@ Si l'application existe déjà dans Cloudflare : **Settings**, **Builds**, **Con
 
 ## Code
 - `src/erp-fictif.js` : connecteur ERP, à remplacer par le vrai.
-- `src/erp-sylob.js` : lecture de Sylob (test de liaison, commandes, livraisons, factures) et écriture du commentaire d'une commande. Le classement des états est dans `REGLES_ETAT`.
+- `src/erp-sylob.js` : lecture de Sylob (test de liaison, commandes, livraisons, factures) commentaire d'une commande, téléchargement et dépôt de documents. Le classement des états est dans `REGLES_ETAT`.
 - `src/serveur.js` : accès et routes.
 - `src/app.*` : écrans.
 - `npm test` vérifie le parcours. `npm run dev` lance l'application en local, avec `MOT_DE_PASSE=...` dans un fichier `.dev.vars`.

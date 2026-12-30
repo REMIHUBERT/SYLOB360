@@ -119,3 +119,8 @@ nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid 
 .co svg{flex:none;width:14px;height:14px;fill:none;stroke:var(--blue);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}.ctx{overflow:hidden;text-overflow:ellipsis}.co.vide .ctx{color:var(--soft)}
 @container(max-width:960px){.order:has(.ct){padding-top:6px}.co .ctx{display:none}.entete .co{visibility:hidden}.order button.co{justify-content:center}.order .co svg{width:17px;height:17px}.order .ct{display:block;grid-column:1/-1;padding-bottom:7px;color:var(--soft);font-size:15px}}
 .enliste{margin:0;max-width:none;padding:14px 16px 16px;border-top:1px solid var(--rule);background:var(--pale)}.enliste textarea{max-width:760px}
+/* Documents */
+.doc{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:32px;padding:2px 0;border:0;border-radius:6px;background:none;color:var(--blue);font-weight:600;text-align:left}.doc>span{overflow-wrap:anywhere}button.doc:hover span{text-decoration:underline}.doc svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.doc.attente{opacity:.5}
+.docs li:has(.doc){align-items:center;padding:5px 0}.docs .doc span{flex:initial;color:inherit;font-size:inherit}span.doc{color:var(--ink)}
+.docsc{display:grid;justify-items:start}.serre .doc{min-height:26px;padding:0;font-size:15px}
+@media(max-width:600px){.stack td:has(.docsc:empty){display:none}.docs li:has(.doc)>span{width:100%}.docsc{justify-items:end}.stack .doc{min-height:40px}.docs li:has(.doc){flex-wrap:wrap;gap:0 14px;justify-content:flex-start}}
