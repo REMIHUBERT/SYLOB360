@@ -13,7 +13,7 @@ const faux = http.createServer(async (q, r) => {
   const chemin = new URL(q.url, 'http://x').pathname, dire = (s, o) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, lignes = l => dire(200, { resultatQueryWS: l.map(ligneResultatWS => ({ ligneResultatWS })) });
   if (chemin === '/token') return dire(200, { access_token: 'J', expires_in: 3600 });
   if (chemin.includes('QRY_C')) return lignes(['C1', 'C2'].map((n, i) => ({ NumeroCommande: n, IdentifiantCommande: 'cde-000' + (i + 1), IdentifiantInterneLigne: 'lc-000' + (i + 1), NumeroLigne: '1', CodeArticle: 'X', Designation: 'Pièce', Quantite: '2', PrixUnitaireHT: '3', DateLivraison: '04/01/2027', Etat: 'Lancée' })));
-  if (chemin.includes('QRY_L')) return lignes([{ IdentifiantLivraison: 'liv-0001', IdentifiantLigneLivraison: 'll-0001', IdentifiantInterneLigne: 'lc-0001', NumeroLivraison: 'BL1', QuantiteLivree: '1', DateLivraison: '01/12/2026' }]);
+  if (chemin.includes('QRY_L')) return lignes([{ IdentifiantInterneLivraisonClient: 'liv-0001', IdentifiantInterneCommandeLivraison: 'cde-0001', IdentifiantLigneLivraison: 'll-0001', IdentifiantInterneLigne: 'lc-0001', NumeroLivraison: 'BL1', QuantiteLivree: '1', DateLivraison: '01/12/2026' }]);
   if (chemin.includes('QRY_F')) return lignes([{ IdentifiantFacture: 'fac-0001', IdentifiantLigneLivraison: 'll-0001', NumeroFacture: 'F1', DateFacture: '02/12/2026', TotalHT: '3', Reglee: 'Faux' }]);
   if (chemin.includes('QRY_D')) return lignes(docs.map(([IdentifiantPiece, IdentifiantDocument, NomDocument]) => ({ IdentifiantInterneDocument: IdentifiantDocument, IdentifiantInterneCommandeOUFactureOULivraison: IdentifiantPiece, NomDocument })));
   if (chemin === '/rest/v2/action/TEL/describe') return dire(200, { action: { type: 'TelechargementDocument' }, schema: { properties: { idDocument: { type: 'string' } } } });
@@ -32,6 +32,8 @@ const faux = http.createServer(async (q, r) => {
   if (chemin === '/rest/v2/action/DEP/execute' && mode === 'panne') return dire(500, { errors: [{ message: 'Indisponible', detail: 'Panne GED' }] });
   if (chemin === '/rest/v2/action/DEP/execute') {
     const b = JSON.parse(corps), [, type, nom, contenu] = b.file.match(/^data:([^;]+);charset=UTF-8;filename=([^;]+);base64,(.*)$/s);
+    // Comme le vrai Sylob : un accent dans le nom fait échouer le dépôt
+    if (/[^\x20-\x7e]/.test(nom)) return dire(500, { errors: [{ detail: 'java.nio.file.InvalidPathException' }] });
     if (docs.some(d => d[2] === nom)) return dire(400, { errors: [{ message: `Un document portant le nom de "${nom}" existe déjà.` }] });
     recus.push({ ...b, file: undefined, type, nom, octets: Buffer.from(contenu, 'base64') });
     docs.push([b.idInstanceEntite, 'ged-n' + recus.length, nom]); return dire(200, { status: { success: true } });
@@ -80,11 +82,16 @@ test('dépôt : rattaché à la commande, contenu intact, visible aussitôt', as
   const r = await client.deposer('C2', 'C:\\dossier\\Plan été; v2.pdf', contenu);
   assert.equal(r.statut, 200, r.erreur);
   const [d] = recus;
-  assert.deepEqual([d.idInstanceEntite, d.type, d.nom], ['cde-0002', 'application/pdf', 'C2_Plan été v2.pdf']);
+  assert.deepEqual([d.idInstanceEntite, d.type, d.nom], ['cde-0002', 'application/pdf', 'C2_Plan ete v2.pdf']);
   assert.ok(d.octets.equals(Buffer.from(contenu)));
-  assert.deepEqual(r.S.docs.c.C2.map(x => x.nom), ['C2_Plan été v2.pdf']);
+  assert.deepEqual(r.S.docs.c.C2.map(x => x.nom), ['C2_Plan ete v2.pdf']);
   const { fichiers } = await erp.api('erp/liaison', {});
   assert.deepEqual([fichiers.historique[0].resultat, fichiers.historique[0].role, fichiers.televerser.id], ['déposé', 'client', 'IdentifiantCommande']);
+});
+test('dépôt : accents et caractères spéciaux retirés du nom', async () => {
+  const noms = ['Carton_Endommagé_FNC.png', 'Pièce n°3 – cœur d’hélice.pdf', 'Plan e\u0301te\u0301.pdf', '图纸.pdf'];
+  for (const n of noms) { const r = await client.deposer('C2', n, 'x'); assert.equal(r.statut, 200, r.erreur); }
+  assert.deepEqual(recus.splice(-4).map(x => x.nom), ['C2_Carton_Endommage_FNC.png', "C2_Piece n_3 - coeur d'helice.pdf", 'C2_Plan ete.pdf', 'C2___.pdf']);
 });
 test('dépôt : doublon, type, taille, commande inconnue et envoi d’un autre site refusés', async () => {
   const n = recus.length;
@@ -105,6 +112,7 @@ test('dépôt refusé par Sylob : détail complet pour le présentateur seulemen
 test('dépôt : 10 Mo acceptés', async () => { assert.equal((await client.deposer('C1', 'grand.pdf', new Uint8Array(10485760))).statut, 200); assert.equal(recus.at(-1).octets.length, 10485760); });
 test('test de liaison : lien, comptes et actions', async () => {
   const { tests, fichiers } = await erp.api('erp/liaison', {});
+  assert.deepEqual([tests.documents.documents.colonnes.b, tests.documents.documents.perdus, tests.documents.documents.perdu.NomDocument], [['IdentifiantInterneLivraisonClient', 'IdentifiantLigneLivraison'], 1, 'Secret.pdf']);
   assert.deepEqual(tests.documents.documents.liens, ['IdentifiantInterneCommandeOUFactureOULivraison']);
   assert.deepEqual([tests.documents.documents.b, tests.documents.documents.f, fichiers.telecharger.bon], [1, 1, true]);
 });

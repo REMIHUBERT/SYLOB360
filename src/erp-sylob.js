@@ -128,7 +128,7 @@ const colonnesLivraison = lignes => ({
   lien: colonneLien(lignes),
   quantite: trouver(lignes, [/^(quantite|qte|qt).*livr/, /reste|alivrer|nonlivr/], [/^(quantite|qte)$/]),
   date: trouver(lignes, [/^date.*(livr|exped|bl$)/, /prev|demand|souhait/], [/^date/, /prev|demand|souhait|commande/]),
-  numero: trouver(lignes, [/^(numero|num|n|code|reference).*(livraison|bl|bonlivr)/, /ligne|commande/]),
+  numero: trouver(lignes, [/^(numero|num|n|code|reference).*(livraison|bl|bonlivr)/, /ligne|commande/], [/^(numero|num)($|.*(exped|bon))/, /ligne|commande|cde/]),
   ligne: trouver(lignes, [/^id.*ligne.*(livr|bl)/], [/^id.*(livr|bl)/, /commande|cde/]),
 });
 const ATTENDUES = { lien: 'IdentifiantInterneLigne', quantite: 'QuantiteLivree', date: 'DateLivraison' };
@@ -332,22 +332,25 @@ async function garderCommentaire(db, id, com) {
 // à ses valeurs (celles des identifiants lus dans les trois autres requêtes), pas à son nom.
 const valeurs = (l, col) => String(l[col] ?? '').trim();
 function reperes({ commandes = [], livraisons = [], factures = [] }) {
-  const ids = new Map(), numeros = new Map();
+  const ids = new Map(), numeros = new Map(), colonnes = { c: [], b: [], f: [] };
   const noter = (m, v, t, id) => { if (!v || !id) return; const l = m.get(v) || m.set(v, []).get(v); if (!l.some(x => x.t === t && x.id === id)) l.push({ t, id }); };
   const lb = colonnesLivraison(livraisons), lf = colonnesFacture(factures);
-  for (const [t, lignes, num, lien, non] of [
-    ['c', commandes, 'NumeroCommande', null, /client|article|livr|fact/],
-    ['b', livraisons, lb.numero, lb.lien, /commande|cde|client|article|fact/],
-    ['f', factures, lf.numero, lf.lien, /commande|cde|livr|bl|client|article/],
+  // Une livraison peut aussi citer sa commande, et une facture sa livraison : ces colonnes-là ne la désignent pas.
+  // On les écarte par leur nom, puis par leurs valeurs, déjà connues pour une autre pièce.
+  for (const [t, lignes, num, lien, non, oui] of [
+    ['c', commandes, 'NumeroCommande', null, /livr|fact/, /commande|cde/],
+    ['b', livraisons, lb.numero, lb.lien, /commande|cde|fact/, /livr|bl|exped/],
+    ['f', factures, lf.numero, lf.lien, /commande|cde|livr|bl/, /fact/],
   ]) {
-    const cols = [...new Set(lignes.flatMap(Object.keys))].filter(k => /^id/.test(nomSimple(k)) && k !== lien && !non.test(nomSimple(k)));
+    const cols = [...new Set(lignes.flatMap(Object.keys))].filter(k => /^id/.test(nomSimple(k)) && k !== lien && (oui.test(nomSimple(k)) || !non.test(nomSimple(k))) && !lignes.some(l => ids.get(valeurs(l, k))?.some(x => x.t !== t)));
+    colonnes[t] = cols;
     for (const l of lignes) {
       const id = valeurs(l, num);
       for (const k of cols) if (valeurs(l, k).length > 3) noter(ids, valeurs(l, k), t, id);
       noter(numeros, id, t, id);
     }
   }
-  return { ids, numeros };
+  return { ids, numeros, colonnes };
 }
 function colonnesDocument(lignes, rep) {
   const noms = [...new Set(lignes.flatMap(Object.keys))];
@@ -363,15 +366,15 @@ const DOCUMENTS_MAX = 1000;
 // { c: { numéro de commande: [documents] }, b: { bon }, f: { facture } }
 function documentsSylob(lignes, rep) {
   const c = colonnesDocument(lignes, rep), docs = { c: {}, b: {}, f: {} };
-  let rattaches = 0;
+  let rattaches = 0, perdu = null;
   for (const l of lignes) {
     const f = valeurs(l, c.fichier), cibles = c.liens.flatMap(k => c.table.get(valeurs(l, k)) || []);
-    if (!f || !cibles.length || rattaches >= DOCUMENTS_MAX) continue;
+    if (!f || !cibles.length || rattaches >= DOCUMENTS_MAX) { perdu ||= l; continue; }
     rattaches++;
     const d = { f, nom: valeurs(l, c.nom) || 'Document', nature: valeurs(l, c.nature), date: dateSylob(l[c.date]) };
     for (const { t, id } of cibles) { const x = docs[t][id] ||= []; if (!x.some(y => y.f === f)) x.push(d); }
   }
-  return { docs, rattaches, c };
+  return { docs, rattaches, c, perdu };
 }
 async function lireDocuments(env, brut) {
   if (!env.SYLOB_REQUETE_DOCUMENTS) return { docs: null, souci: null };
@@ -387,11 +390,11 @@ async function lireDocuments(env, brut) {
 async function testerDocuments(env, brut) {
   if (!env.SYLOB_REQUETE_DOCUMENTS) return { absente: true };
   try {
-    const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_DOCUMENTS.trim()), { docs, rattaches, c } = documentsSylob(lignes, reperes(brut));
+    const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_DOCUMENTS.trim()), rep = reperes(brut), { docs, rattaches, c, perdu } = documentsSylob(lignes, rep);
     const nb = t => Object.values(docs[t]).reduce((a, l) => a + l.length, 0);
     return { nombre: lignes.length, suite, recues: [...new Set(lignes.flatMap(Object.keys))], exemple: lignes[0],
       manquantes: lignes.length ? [[c.fichier, 'IdentifiantDocument'], [c.nom, 'NomDocument']].filter(([v]) => !v).map(([, n]) => n) : [],
-      utilisees: [...c.liens, c.fichier, c.nom, c.nature, c.date].filter(Boolean), documents: { rattaches, liens: c.liens, c: nb('c'), b: nb('b'), f: nb('f') } };
+      utilisees: [...c.liens, c.fichier, c.nom, c.nature, c.date].filter(Boolean), documents: { rattaches, perdus: lignes.length - rattaches, perdu, colonnes: rep.colonnes, liens: c.liens, c: nb('c'), b: nb('b'), f: nb('f') } };
   } catch (e) { if (!(e instanceof Refus)) throw e; return { erreur: e.message }; }
 }
 // Décrit les deux actions, sans rien écrire
@@ -462,6 +465,8 @@ function base64(octets) {
   let t = ''; for (let i = 0; i < octets.length; i += 32766) t += btoa(String.fromCharCode(...octets.subarray(i, i + 32766)));
   return t;
 }
+// Le serveur Sylob refuse un nom de fichier accentué (InvalidPathException) : on n'envoie que des caractères simples
+const nomSansAccent = v => nomPropre(v.replace(/œ/g, 'oe').replace(/Œ/g, 'OE').replace(/æ/g, 'ae').replace(/Æ/g, 'AE').replace(/ß/g, 'ss').replace(/[’‘]/g, "'").replace(/[–—]/g, '-').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '_'));
 async function deposerDocument(env, id, req, role) {
   if (!env.SYLOB_ACTION_TELEVERSER) throw new Refus('Le dépôt de documents n’est pas activé.', 409);
   let nom; try { nom = nomPropre(decodeURIComponent(req.headers.get('x-nom') || '')); } catch { throw new Refus('Nom de fichier refusé.'); }
@@ -481,7 +486,7 @@ async function deposerDocument(env, id, req, role) {
   if (!siennes.length) throw new Refus('Commande introuvable.', 404);
   if (!interne) throw new Refus('Il manque la colonne IdentifiantCommande dans la requête des commandes.', 502);
   // Sylob refuse deux documents du même nom, toutes commandes confondues : le numéro de commande les distingue
-  const complet = nom.startsWith(id) ? nom : `${nomPropre(id)}_${nom}`;
+  const complet = nomSansAccent(nom.startsWith(id) ? nom : `${id}_${nom}`);
   const corps = { idInstanceEntite: interne, ...(depot.nature && env.SYLOB_NATURE_DOCUMENT && { idNatureDocument: env.SYLOB_NATURE_DOCUMENT.trim() }), file: `data:${TYPES[ext]};charset=UTF-8;filename=${complet};base64,${base64(octets)}` };
   const { id: trace } = await db.prepare("INSERT INTO depots (quand, commande, nom, taille, role, resultat) VALUES (?, ?, ?, ?, ?, 'réponse inconnue') RETURNING id").bind(Date.now(), id, complet, octets.length, role).first();
   const conclure = v => db.prepare('UPDATE depots SET resultat = ? WHERE id = ?').bind(v, trace).run();

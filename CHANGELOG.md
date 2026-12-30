@@ -1,5 +1,9 @@
 # Versions
 
+## 2.0.3
+- Dépôt d'un document : les accents et caractères spéciaux sont retirés du nom envoyé, car Sylob refusait le fichier (code 500). Le contenu ne change pas.
+- Documents de livraison : l'identifiant du bon est reconnu même si le nom de sa colonne cite aussi le client ou la commande. L'onglet Liaison montre les colonnes reconnues et un exemple de document sans pièce.
+
 ## 2.0.2
 - Les documents se téléchargent en bout de ligne dans les trois listes : la colonne « Documents » des factures et des livraisons existe aussi pour les commandes. Sur écran étroit, ils passent sous la commande.
 - Quand Sylob refuse un téléchargement ou un dépôt, le présentateur voit la réponse complète de Sylob et les identifiants envoyés. Le client garde un message simple.
