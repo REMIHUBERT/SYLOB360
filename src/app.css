@@ -41,8 +41,8 @@ main{padding:clamp(18px,2vw,28px) clamp(16px,3vw,40px) 72px;max-width:1240px}
 .fresh{background:var(--tint);box-shadow:-14px 0 var(--tint),14px 0 var(--tint)}
 /* Liste : une commande par ligne, le statut au bout */
 .liste{container-type:inline-size;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
-.order,.entete{display:grid;grid-template-columns:104px minmax(0,1fr) 116px 100px 112px 132px;gap:0 16px;align-items:center;padding:0 16px}
-.sansref .order,.sansref .entete{grid-template-columns:104px minmax(0,1fr) 100px 112px 132px}.sansref .po{display:none}
+.order,.entete{display:grid;grid-template-columns:104px minmax(0,1fr) 112px 96px 96px 112px 132px;gap:0 16px;align-items:center;padding:0 16px}
+.sansref .order,.sansref .entete,.sanscree .order,.sanscree .entete{grid-template-columns:104px minmax(0,1fr) 100px 100px 112px 132px}.sansref.sanscree .order,.sansref.sanscree .entete{grid-template-columns:104px minmax(0,1fr) 100px 112px 132px}.sansref .po,.sanscree .cr{display:none}
 .entete{min-height:36px;background:var(--tint);color:var(--soft);font-size:14px;font-weight:600}
 .order{min-height:44px;color:inherit;text-decoration:none;border-top:1px solid var(--rule)}
 .order:hover{background:var(--pale)}.order:focus-visible{outline-offset:-3px}.order.fresh{background:var(--tint);box-shadow:inset 5px 0 var(--yellow)}
@@ -50,9 +50,9 @@ main{padding:clamp(18px,2vw,28px) clamp(16px,3vw,40px) 72px;max-width:1240px}
 .order .t{font-weight:600}.m,.order .e,.entete .e{text-align:right}
 @media(hover:hover) and (pointer:fine){.order{min-height:38px}}
 .order .st:not(.long){min-width:126px;padding-inline:8px;text-align:center}
-@container(max-width:960px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 92px 104px 128px}.liste .po{display:none}}
-@container(max-width:760px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 92px 128px;gap:0 12px}.liste .m{display:none}}
-@container(max-width:520px){.liste .entete{display:none}.liste .order{grid-template-columns:minmax(0,1fr) auto;padding:7px 12px;gap:2px 10px}.order .n{order:1}.order .e{order:2}.order .t{order:3}.order .l{order:4;text-align:right;color:var(--soft);font-size:15px}}
+@container(max-width:960px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 88px 88px 104px 128px;gap:0 12px}.liste.sanscree .order,.liste.sanscree .entete{grid-template-columns:96px minmax(0,1fr) 92px 104px 128px}.liste .po{display:none}}
+@container(max-width:760px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 88px 88px 128px}.liste.sanscree .order,.liste.sanscree .entete{grid-template-columns:96px minmax(0,1fr) 92px 128px}.liste .m{display:none}}
+@container(max-width:520px){.liste .entete{display:none}.liste .order,.liste.sanscree .order{grid-template-columns:minmax(0,1fr) auto;padding:7px 12px;gap:2px 10px}.liste .cr{display:none}.order .n{order:1}.order .e{order:2}.order .t{order:3}.order .l{order:4;text-align:right;color:var(--soft);font-size:15px}}
 .ohead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;margin-bottom:14px}
 .ohead h3{font-size:21px}.ohead .d{text-align:right}.ohead .d b{font-size:18px}
 .sub{color:var(--soft);font-size:15px}
@@ -106,3 +106,8 @@ nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid 
 @media(min-width:601px){.serre th,.serre td{padding-block:8px}}
 @media(max-width:600px){.stack tr:has(+.suite){border:0;padding-bottom:0}.stack .suite td{display:block}.stack .suite td::before{content:none}}
 .qte{color:var(--soft)}.facs{display:inline-flex;flex-direction:column;align-items:flex-end;gap:4px}.serre td{vertical-align:top}
+/* Tri : titres de colonnes sur grand écran, liste de choix sur téléphone */
+.th{border:0;border-radius:4px;min-height:0;padding:6px 0;background:none;color:inherit;font:inherit;font-weight:600;white-space:nowrap}.th:hover{color:var(--ink);text-decoration:underline}.th i{font-style:normal;font-size:10px;margin-left:4px;color:var(--blue)}.th:focus-visible{outline-offset:-2px}
+.tools .tri{display:none}
+@media(max-width:600px){.tools .tri{display:block;flex:1 1 150px}.tools select{flex:1 1 130px}.tools input{flex-basis:100%}}
+.th i:empty{display:none}

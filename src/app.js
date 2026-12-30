@@ -26,8 +26,8 @@ const art=r=>S.catalogue.find(c=>c[0]===r);
 /* ---------- État ----------
    S réunit ce que le serveur envoie (commandes, factures, chiffrages, noms, journal)
    et les réglages propres à cet écran (LOCAL), gardés dans le navigateur. */
-const KEY='espace-client-ecran-1',LOCAL=['draft','tab','open','filt','erpo','vus'];
-let S={draft:{},tab:'sc',open:null,filt:{o:'toutes',f:'toutes'},erpo:24117,vus:{},fresh:null,log:[],lus:[],jlog:[],sc:{},version:0};
+const KEY='espace-client-ecran-1',LOCAL=['draft','tab','open','filt','tri','erpo','vus'];
+let S={draft:{},tab:'sc',open:null,filt:{o:'toutes',f:'toutes'},tri:{},erpo:24117,vus:{},fresh:null,log:[],lus:[],jlog:[],sc:{},version:0};
 try{const l=JSON.parse(localStorage.getItem(KEY));if(l)for(const k of LOCAL)if(k in l)S[k]=l[k]}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(Object.fromEntries(LOCAL.map(k=>[k,S[k]]))))}catch{}};
 const wide=()=>innerWidth>1040;
@@ -74,7 +74,7 @@ const quand=o=>!o.due?'Date de livraison à confirmer':`<b>${o.st>1?'Livrée':'L
 const V={
  commandes(){
   return`${S.alerte?`<p class="alerte" role="status">${esc(S.alerte)}</p>`:''}<div class="top"><h1 tabindex="-1">Vos commandes</h1>${sylob()?'':'<a class="go" href="#nouvelle-commande">Passer une commande</a>'}</div>
-  <div class="tools"><input id="q" type="search" aria-label="Rechercher une commande" placeholder="Numéro, référence ou pièce" value="${esc(S.draft.q)}"></div>${puces()}<div id="list">${liste()}</div>`},
+  <div class="tools"><input id="q" type="search" aria-label="Rechercher une commande" placeholder="Numéro, référence ou pièce" value="${esc(S.draft.q)}">${choixTri('c')}</div>${puces()}<div id="list">${liste()}</div>`},
  commande(id){const o=cmd(id);if(!o)return V.commandes();if(sylob())return commandeSylob(o);const f=S.invoices.find(x=>x.oid===o.id);
   return`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">${esc(o.des)}</h1><p>Commande ${o.id}, ${nb(o.qty)} pièces</p></div>${statut(o)}</div>
   <div class="cols"><section><h2>Détails</h2><dl class="num">${[['Votre référence d’achat',esc(o.po)],['Article',o.ref],['Quantité',nb(o.qty)],['Prix unitaire HT',eur(o.price)],['Total HT',eur(cents(o.qty*o.price))],[o.st>1?'Livrée le':'Livraison prévue',fc(o.due)]].map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>${f?`<p style="margin-top:16px"><button data-inv="${f.id}">Voir la facture ${f.id}</button></p>`:''}</section>
@@ -100,7 +100,7 @@ const facturee=(x,mot='Facture ')=>!x.fac?'':x.fac.length?x.fac.map(id=>{const f
 const suite=(l,n)=>l.livs?.length?`<tr class="suite"><td colspan="${n}"><ul>${l.livs.map(x=>`<li><span>Livraison ${x.num?`<a href="#livraisons" data-q="${esc(x.num)}">${esc(x.num)}</a>`:''}${x.date?' du '+fc(x.date):''}${x.qty===null?'':` : <b>${nb(x.qty)}</b>`}</span>${facturee(x)}</li>`).join('')}</ul></td></tr>`:'';
 // Recherche partagée par les listes de livraisons et de factures
 const cherche=(...v)=>{const q=(S.draft.ql||'').toLowerCase().trim();return!q||v.flat().join(' ').toLowerCase().includes(q)};
-const barre=(nom,id,choix)=>`<div class="tools"><input id="ql" type="search" aria-label="Rechercher ${nom}" placeholder="${id==='fb'?'Numéro, commande ou article':'Numéro, commande ou livraison'}" value="${esc(S.draft.ql)}"><select id="${id}" aria-label="Filtrer">${choix.map(([v,t])=>`<option value="${v}" ${(S.filt[id[1]]||'toutes')===v?'selected':''}>${t}</option>`).join('')}</select></div>`;
+const barre=(nom,id,choix)=>`<div class="tools"><input id="ql" type="search" aria-label="Rechercher ${nom}" placeholder="${id==='fb'?'Numéro, commande ou article':'Numéro, commande ou livraison'}" value="${esc(S.draft.ql)}">${choixTri(id[1])}<select id="${id}" aria-label="Filtrer">${choix.map(([v,t])=>`<option value="${v}" ${(S.filt[id[1]]||'toutes')===v?'selected':''}>${t}</option>`).join('')}</select></div>`;
 const alerte=()=>S.alerte?`<p class="alerte" role="status">${esc(S.alerte)}</p>`:'';
 const liensCmd=l=>`<span>${l.map(c=>cmd(c)?`<a href="${lienCmd(c)}">${esc(c)}</a>`:esc(c)).join(', ')}</span>`;
 const vide='<p class="empty">Rien ne correspond. Essayez un autre mot ou un autre filtre.</p>';
@@ -110,15 +110,16 @@ function bons(){const m=new Map();for(const o of S.orders)for(const l of o.ligne
  return[...m.values()].map(b=>({...b,facs:[...new Set(b.lignes.flatMap(l=>l.fac||[]))],
    // 0 : non facturé, 1 : en partie, 2 : facturé, null : inconnu
    f:b.lignes.some(l=>!l.fac)?null:b.lignes.every(l=>l.fac.length)?2:b.lignes.some(l=>l.fac.length)?1:0})).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.id.localeCompare(a.id,'fr',{numeric:true}))}
+const titres=(q,l)=>l.filter(Boolean).map(([k,t,c])=>`<th class="${c||''}"${tri(q)[0]===k?` aria-sort="${tri(q)[1]>0?'ascending':'descending'}"`:''}>${entete(q,k,t)}</th>`).join('');
 function pageLivraisons(){const t=bons(),n=t.filter(b=>b.f===0||b.f===1).length;
  return`${alerte()}<div class="top"><div><h1 tabindex="-1">Vos livraisons</h1><p>${nb(t.length)} bon${t.length>1?'s':''} de livraison${n?`, dont ${nb(n)} à facturer`:''}</p></div></div>${barre('une livraison','fb',[['toutes','Toutes'],['non','À facturer'],['oui','Facturées']])}<div id="zone">${listeBons()}</div>`}
-function listeBons(){const l=bons().filter(b=>({non:b.f===0||b.f===1,oui:b.f===2}[S.filt.b]??true)&&cherche(b.id,b.cdes,b.facs,b.lignes.map(x=>x.ref+' '+x.des)));
- return l.length?`<table class="stack serre num"><thead><tr><th>Bon</th><th>Date</th><th>Commande</th><th>Articles livrés</th><th class="r">Facture</th></tr></thead><tbody>${l.map(b=>`<tr><td data-l="Bon"><b>${esc(b.id)}</b></td><td data-l="Date">${ou(b.date,fc)}</td><td data-l="Commande">${liensCmd(b.cdes)}</td><td data-l="Articles livrés"><div>${b.lignes.map(x=>`<div>${esc(x.des)}${x.qty===null?'':` <span class="qte">× ${nb(x.qty)}</span>`}</div>`).join('')}</div></td><td data-l="Facture" class="r"><div class="facs">${b.f===null?'':facturee({fac:b.facs},'')}${b.f===1?'<span class="st">Reste à facturer</span>':''}</div></td></tr>`).join('')}</tbody></table>`:vide}
+function listeBons(){const l=trier('b',bons()).filter(b=>({non:b.f===0||b.f===1,oui:b.f===2}[S.filt.b]??true)&&cherche(b.id,b.cdes,b.facs,b.lignes.map(x=>x.ref+' '+x.des)));
+ return l.length?`<table class="stack serre num"><thead><tr>${titres('b',[['id','Bon'],['date','Date'],['cdes','Commande'],['des','Articles livrés'],['fac','Facture','r']])}</tr></thead><tbody>${l.map(b=>`<tr><td data-l="Bon"><b>${esc(b.id)}</b></td><td data-l="Date">${ou(b.date,fc)}</td><td data-l="Commande">${liensCmd(b.cdes)}</td><td data-l="Articles livrés"><div>${b.lignes.map(x=>`<div>${esc(x.des)}${x.qty===null?'':` <span class="qte">× ${nb(x.qty)}</span>`}</div>`).join('')}</div></td><td data-l="Facture" class="r"><div class="facs">${b.f===null?'':facturee({fac:b.facs},'')}${b.f===1?'<span class="st">Reste à facturer</span>':''}</div></td></tr>`).join('')}</tbody></table>`:vide}
 function pageFactures(){const du=S.invoices.filter(f=>f.reg===0||f.reg===1),ech=du.filter(f=>f.due&&f.due<today()).length;
  return`${alerte()}<div class="top"><div><h1 tabindex="-1">Vos factures</h1><p>${du.length?`${nb(du.length)} facture${du.length>1?'s':''} à régler${ech?`, dont ${nb(ech)} échue${ech>1?'s':''}`:''}`:S.invoices.length?'Aucune facture en attente de règlement':''}</p></div></div>${barre('une facture','ff',[['toutes','Toutes'],['du','Non réglées'],['payees','Réglées']])}<div id="zone">${listeFactures()}</div>`}
 function listeFactures(){const t=bons(),bl=id=>t.filter(b=>b.facs.includes(id)).map(b=>b.id),avecBl=t.length>0,a=k=>S.invoices.some(f=>f[k]!==null),
-  l=S.invoices.filter(f=>(S.filt.f==='toutes'||(S.filt.f==='payees'?f.reg===2:f.reg!==2))&&cherche(f.id,f.cdes,bl(f.id)));
- return l.length?`<table class="stack serre num"><thead><tr><th>Facture</th><th>Date</th><th>Commande</th>${avecBl?'<th>Livraison</th>':''}<th>Échéance</th>${a('ht')?'<th class="r">Total HT</th>':''}${a('ttc')?'<th class="r">Total TTC</th>':''}<th class="r">Règlement</th></tr></thead><tbody>${l.map(f=>`<tr class="${S.fresh==='f'+f.id?'fresh':''}"><td data-l="Facture"><b>${esc(f.id)}</b></td><td data-l="Date">${ou(f.date,fc)}</td><td data-l="Commande">${liensCmd(f.cdes)}</td>${avecBl?`<td data-l="Livraison"><span>${bl(f.id).map(b=>`<a href="#livraisons" data-q="${esc(b)}">${esc(b)}</a>`).join(', ')}</span></td>`:''}<td data-l="Échéance">${ou(f.due,fc)}</td>${a('ht')?`<td data-l="Total HT" class="r">${ou(f.ht,eur)}</td>`:''}${a('ttc')?`<td data-l="Total TTC" class="r"><b>${ou(f.ttc,eur)}</b></td>`:''}<td data-l="Règlement" class="r">${regle(f)}</td></tr>`).join('')}</tbody></table>`:S.invoices.length?vide:'<p class="empty">Aucune facture à afficher.</p>'}
+  l=trier('f',S.invoices.map(f=>({...f,bl:bl(f.id)}))).filter(f=>(S.filt.f==='toutes'||(S.filt.f==='payees'?f.reg===2:f.reg!==2))&&cherche(f.id,f.cdes,bl(f.id)));
+ return l.length?`<table class="stack serre num"><thead><tr>${titres('f',[['id','Facture'],['date','Date'],['cdes','Commande'],avecBl&&['bl','Livraison'],['due','Échéance'],a('ht')&&['ht','Total HT','r'],a('ttc')&&['ttc','Total TTC','r'],['reg','Règlement','r']])}</tr></thead><tbody>${l.map(f=>`<tr class="${S.fresh==='f'+f.id?'fresh':''}"><td data-l="Facture"><b>${esc(f.id)}</b></td><td data-l="Date">${ou(f.date,fc)}</td><td data-l="Commande">${liensCmd(f.cdes)}</td>${avecBl?`<td data-l="Livraison"><span>${bl(f.id).map(b=>`<a href="#livraisons" data-q="${esc(b)}">${esc(b)}</a>`).join(', ')}</span></td>`:''}<td data-l="Échéance">${ou(f.due,fc)}</td>${a('ht')?`<td data-l="Total HT" class="r">${ou(f.ht,eur)}</td>`:''}${a('ttc')?`<td data-l="Total TTC" class="r"><b>${ou(f.ttc,eur)}</b></td>`:''}<td data-l="Règlement" class="r">${regle(f)}</td></tr>`).join('')}</tbody></table>`:S.invoices.length?vide:'<p class="empty">Aucune facture à afficher.</p>'}
 // Écrans disponibles : avec Sylob, selon les requêtes paramétrées ; les bons n'existent qu'avec Sylob
 const dispo=h=>sylob()?h==='commandes'||h==='factures'&&S.factures||h==='livraisons'&&bons().length>0:h!=='livraisons';
 const commandeSylob=o=>{const suivi=o.lignes.some(l=>l.liv>0||l.livs?.length);return`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">Commande ${esc(o.id)}</h1><p>${quand(o)}${o.po?`<br>Votre référence d’achat : ${esc(o.po)}`:''}</p></div>${statut(o)}</div>
@@ -129,9 +130,27 @@ const COUL=['var(--blue)','var(--yellow)','var(--turquoise)','var(--ink)'];
 const cle=o=>o.partiel?'p':String(o.st);
 const puces=()=>{const n=v=>S.orders.filter(o=>v==='toutes'||cle(o)===v).length,si=(v,t)=>n(v)||S.filt.o===v?[[v,t]]:[];
  return`<div class="puces" id="puces" role="group" aria-label="Filtrer par statut">${[['toutes','Toutes'],...STEPS.slice(0,2).map((s,i)=>[String(i),s]),...si('p','Livrée en partie'),...STEPS.slice(2).map((s,i)=>[String(i+2),s]),...si('null','Autre')].map(([v,t])=>`<button id="fo-${v}" data-fo="${v}" aria-pressed="${S.filt.o===v}" ${v==='toutes'?'':`style="--c:${v==='p'?'linear-gradient(90deg,var(--turquoise) 50%,#bdeae8 50%)':COUL[v]||'#8492a8'}"`}>${t} <b class="num">${n(v)}</b></button>`).join('')}</div>`};
+/* ---------- Tri des listes ---------- */
+// Pour chaque liste : la valeur de chaque colonne. Par défaut, du plus récent au plus ancien.
+const rang=o=>o.st===null?null:o.partiel?1.5:o.st;
+const TRIS={
+ c:{cree:o=>o.cree,id:o=>String(o.id),des:o=>o.des,po:o=>o.po,due:o=>o.due,montant,statut:rang},
+ b:{date:b=>b.date,id:b=>b.id,cdes:b=>b.cdes[0],des:b=>b.lignes[0].des,fac:b=>b.f},
+ f:{date:f=>f.date,id:f=>f.id,cdes:f=>f.cdes[0],bl:f=>f.bl?.[0],due:f=>f.due,ht:f=>f.ht,ttc:f=>f.ttc,reg:f=>f.reg}};
+const CHOIX={
+ c:[['cree:-1','Plus récentes'],['cree:1','Plus anciennes'],['due:1','Livraison la plus proche'],['montant:-1','Montant décroissant'],['statut:1','Statut']],
+ b:[['date:-1','Plus récentes'],['date:1','Plus anciennes'],['cdes:1','Commande'],['fac:1','À facturer d’abord']],
+ f:[['date:-1','Plus récentes'],['date:1','Plus anciennes'],['due:1','Échéance la plus proche'],['reg:1','À régler d’abord']]};
+const tri=q=>{const [k,s]=(S.tri[q]||'').split(':');return k in TRIS[q]?[k,+s]:[Object.keys(TRIS[q])[0],-1]};
+// Les valeurs absentes restent en fin de liste, quel que soit le sens
+function trier(q,l){const [k,s]=tri(q),v=TRIS[q][k],vide=x=>x===null||x===undefined||x==='',cmp=(x,y)=>typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'fr',{numeric:true});
+ return[...l].sort((a,b)=>{const x=v(a),y=v(b);return vide(x)||vide(y)?vide(x)-vide(y)||cmp(b.id,a.id):s*cmp(x,y)||cmp(b.id,a.id)})}
+const entete=(q,k,t)=>{const [c,s]=tri(q),on=c===k;return`<button class="th" id="tri-${q}-${k}" data-tri="${q}:${k}" title="Trier par ${t.toLowerCase()}"${on?` aria-label="${t}, tri ${s>0?'croissant':'décroissant'}"`:''}>${t}<i aria-hidden="true">${on?s>0?'▲':'▼':''}</i></button>`};
+const choixTri=q=>{const v=tri(q).join(':'),l=CHOIX[q];return`<select class="tri" id="tri-${q}" aria-label="Trier">${(l.some(x=>x[0]===v)?l:[[v,'Autre tri'],...l]).map(([x,t])=>`<option value="${x}" ${x===v?'selected':''}>${t}</option>`).join('')}</select>`};
+function changerTri(q,v,foc){S.tri[q]=v;save();vue();$(foc)?.focus({preventScroll:true})}
 function liste(){const q=(S.draft.q||'').toLowerCase().trim();
- const l=S.orders.filter(o=>S.filt.o==='toutes'||S.filt.o===cle(o)).filter(o=>!q||[o.id,o.po,o.ref,o.des].join(' ').toLowerCase().includes(q));
- return l.length?`<div class="liste num${S.orders.some(o=>o.po)?'':' sansref'}"><div class="entete" aria-hidden="true"><span>Commande</span><span>Désignation</span><span class="po">Réf. achat</span><span>Livraison</span><span class="m">Total HT</span><span class="e">Statut</span></div>${l.map(o=>`<a class="order ${S.fresh==='o'+o.id?'fresh':''}" href="${lienCmd(o.id)}"><span class="n">${esc(o.id)}</span><span class="t" title="${esc(o.des)}">${esc(o.des)}${ou(o.qty,q=>` <em>× ${nb(q)}</em>`)}</span><span class="po">${esc(o.po||'')}</span><span class="l">${ou(o.due,fc)}</span><span class="m">${ou(montant(o),eur)}</span><span class="e">${statut(o)}</span></a>`).join('')}</div>`:'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Toutes ».</p>'}
+ const l=trier('c',S.orders).filter(o=>S.filt.o==='toutes'||S.filt.o===cle(o)).filter(o=>!q||[o.id,o.po,o.ref,o.des].join(' ').toLowerCase().includes(q));
+ return l.length?`<div class="liste num${S.orders.some(o=>o.po)?'':' sansref'}${S.orders.some(o=>o.cree)?'':' sanscree'}"><div class="entete">${[['id','Commande',''],['des','Désignation',''],['po','Réf. achat','po'],['cree','Créée le','cr'],['due','Livraison',''],['montant','Total HT','m'],['statut','Statut','e']].map(([k,t,c])=>`<span class="${c}">${entete('c',k,t)}</span>`).join('')}</div>${l.map(o=>`<a class="order ${S.fresh==='o'+o.id?'fresh':''}" href="${lienCmd(o.id)}"><span class="n">${esc(o.id)}</span><span class="t" title="${esc(o.des)}">${esc(o.des)}${ou(o.qty,q=>` <em>× ${nb(q)}</em>`)}</span><span class="po">${esc(o.po||'')}</span><span class="cr">${ou(o.cree,fc)}</span><span class="l">${ou(o.due,fc)}</span><span class="m">${ou(montant(o),eur)}</span><span class="e">${statut(o)}</span></a>`).join('')}</div>`:'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Toutes ».</p>'}
 const total=()=>{if($('tot')){const n=+$('cc-qty').value||0;$('tot').textContent=eur(cents(n*art($('cc-ref').value)[2]))}};
 const lieu=()=>{const h=location.hash.slice(1),m=h.match(/^commande-(.+)$/);let id;try{id=m&&decodeURIComponent(m[1])}catch{}
  return id&&cmd(id)?['commande',id]:V[h]&&h!=='commande'&&dispo(h)?[h]:['commandes']};
@@ -212,6 +231,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.id==='e-next')action(b,async()=>{const id=S.erpo,de=S.orders.find(x=>x.id===id).st;delete S.draft['e-d'];S.filt={o:'toutes',f:'toutes'};await envoyer(`erp/commandes/${id}/avancer`,{de});
   const o=S.orders.find(x=>x.id===id),f=S.invoices.find(x=>x.oid===id);
   if(f)montrer('f'+f.id,`Facture ${f.id} disponible pour le client.`,'factures');else montrer('o'+id,`Commande ${id} : ${etat(o).toLowerCase()}.`,'commandes')});
+ if(d.tri){const [q,k]=d.tri.split(':'),[c,s]=tri(q);changerTri(q,k+':'+(c===k?-s:/^(cree|date|montant|ht|ttc)$/.test(k)?-1:1),b.id)}
  if(d.fo){S.filt.o=d.fo;$('puces').outerHTML=puces();$('list').innerHTML=liste();$('fo-'+d.fo).focus();save()}
  if(d.source)action(b,async()=>{await envoyer('erp/source',{source:d.source});S.draft.q='';S.filt.o='toutes';go('commandes');panel();toast(sylob()?(S.alerte||'Les commandes viennent maintenant de Sylob.'):'Retour aux données fictives.')});
  if(b.id==='tester')action(b,async()=>{S.liaison=await appel('erp/liaison',{});panel()});
@@ -227,7 +247,7 @@ document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,b=e.s
  if(f.id==='fn')action(b,async()=>{await envoyer('erp/noms',{co:$('n-co').value,cl:$('n-cl').value,erp:$('n-erp').value});vue();panel();toast('Noms appliqués.')});
 });
 document.addEventListener('input',e=>{const i=e.target.id;if(/^(cc|cq|p)-|^q$|^e-d$/.test(i)&&e.target.type!=='file'){S.draft[i]=e.target.value;save()}if(i==='q')$('list').innerHTML=liste();total()});
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='ff'||t.id==='fb'){S.filt[t.id[1]]=t.value;vue();$(t.id).focus()}if(t.id==='e-o'){S.erpo=+t.value;delete S.draft['e-d'];panel();$('e-o').focus()}if(t.id==='file')deposer(t.files,t.dataset.oid)});
+document.addEventListener('change',e=>{const t=e.target;if(t.classList.contains('tri'))changerTri(t.id.slice(4),t.value,t.id);if(t.id==='ff'||t.id==='fb'){S.filt[t.id[1]]=t.value;vue();$(t.id).focus()}if(t.id==='e-o'){S.erpo=+t.value;delete S.draft['e-d'];panel();$('e-o').focus()}if(t.id==='file')deposer(t.files,t.dataset.oid)});
 for(const n of['dragover','dragleave','drop'])document.addEventListener(n,e=>{const z=e.target.closest?.('#drop');if(n!=='dragleave')e.preventDefault();$('drop')?.classList.toggle('on',!!z&&n==='dragover');if(z&&n==='drop')deposer(e.dataTransfer.files,$('file').dataset.oid)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!wide()&&S.open&&!$('dlg').open){S.open=false;panel();$('toggle').focus()}});
 
