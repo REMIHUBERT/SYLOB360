@@ -1,5 +1,10 @@
 # Versions
 
+## 1.4.0
+- Livraisons partielles, y compris à la ligne : nouveau secret facultatif `SYLOB_REQUETE_LIVRAISONS`, relié aux commandes par `IdentifiantInterneLigne`.
+- Nouveau statut « Livrée en partie », avec la quantité livrée, le reste et chaque livraison dans le détail de la commande.
+- L'onglet Liaison teste aussi cette requête et dit quelles colonnes sont utilisées.
+
 ## 1.3.0
 - Liste des commandes condensée, une ligne par commande, avec un statut coloré au bout. Même statut au bout de chaque ligne d'article.
 - Compteurs colorés par statut, qui filtrent la liste d'un clic.

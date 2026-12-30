@@ -8,6 +8,7 @@
      SYLOB_IDENTIFIANT         identifiant d'API
      SYLOB_SECRET              secret d'API
      SYLOB_REQUETE_COMMANDES   code de la requête, par exemple QRY_00126
+     SYLOB_REQUETE_LIVRAISONS  code de la requête (facultatif) : quantités et dates livrées
      SYLOB_REQUETE_FACTURES    code de la requête (facultatif)
    puis, selon l'accès :
      MyForterro    SYLOB_APPLICATION   identifiant de l'application Sylob appelée
@@ -105,22 +106,80 @@ async function requeteSylob(env, code) {
   return { lignes, suite };
 }
 
+/* ---------- Livraisons, rattachées aux lignes de commande ---------- */
+// Une livraison peut être partielle, même à la ligne. Le lien entre les deux requêtes est
+// l'identifiant interne de la ligne de commande. Les autres colonnes sont reconnues par leur nom.
+const nomSimple = k => sansAccent(k).replace(/[^a-z0-9]/g, '');
+const trouver = (lignes, ...regles) => {
+  const noms = [...new Set(lignes.flatMap(Object.keys))];
+  for (const [oui, non] of regles) { const k = noms.find(n => oui.test(nomSimple(n)) && !non?.test(nomSimple(n))); if (k) return k; }
+  return null;
+};
+const colonneLien = lignes => trouver(lignes, [/^id.*interne.*ligne.*(commande|cde)/], [/^id.*interne.*ligne/, /livr|bl$/], [/^id.*ligne.*(commande|cde)/]);
+const colonnesLivraison = lignes => ({
+  lien: colonneLien(lignes),
+  quantite: trouver(lignes, [/^(quantite|qte|qt).*livr/, /reste|alivrer|nonlivr/], [/^(quantite|qte)$/]),
+  date: trouver(lignes, [/^date.*(livr|exped|bl$)/, /prev|demand|souhait/], [/^date/, /prev|demand|souhait|commande/]),
+  numero: trouver(lignes, [/^(numero|num|n|code|reference).*(livraison|bl|bonlivr)/, /ligne|commande/]),
+});
+const ATTENDUES = { lien: 'IdentifiantInterneLigne', quantite: 'QuantiteLivree', date: 'DateLivraison' };
+// Identifiant de ligne de commande → livraisons de cette ligne, de la plus ancienne à la plus récente
+function livraisonsParLigne(lignes) {
+  const c = colonnesLivraison(lignes), par = new Map();
+  for (const l of lignes) {
+    const id = String(l[c.lien] ?? '').trim();
+    if (!id) continue;
+    if (!par.has(id)) par.set(id, []);
+    par.get(id).push({ qty: nombreSylob(l[c.quantite]), date: dateSylob(l[c.date]), num: String(l[c.numero] ?? '') });
+  }
+  for (const v of par.values()) v.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  return par;
+}
+// Renvoie { livraisons, souci } : sans livraisons lisibles, les commandes restent affichées avec l'état donné par Sylob
+async function lireLivraisons(env, commandes) {
+  if (!env.SYLOB_REQUETE_LIVRAISONS) return { livraisons: null, souci: null };
+  try {
+    const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_LIVRAISONS.trim());
+    if (!lignes.length) return { livraisons: new Map(), souci: null };
+    const c = colonnesLivraison(lignes), manque = Object.keys(ATTENDUES).filter(k => !c[k]).map(k => ATTENDUES[k]);
+    if (manque.length) throw new Refus(`il manque la colonne ${manque.join(', ')} dans leur requête.`);
+    if (commandes.length && !colonneLien(commandes)) throw new Refus('il manque la colonne IdentifiantInterneLigne dans la requête des commandes.');
+    // Une lecture coupée donnerait des quantités livrées fausses
+    if (suite) throw new Refus('leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.');
+    return { livraisons: livraisonsParLigne(lignes), souci: null };
+  } catch (e) {
+    if (!(e instanceof Refus)) throw e;
+    return { livraisons: null, souci: 'Quantités livrées non affichées : ' + e.message };
+  }
+}
+
 async function testerSylob(env) {
   const reglages = manquesSylob(env);
   // Les noms seulement, jamais les valeurs : aide à repérer une faute de frappe
   if (reglages.length) return { reglages, vus: Object.keys(env).filter(k => /sylob/i.test(k)).sort() };
   try { await jetonSylob(env); } catch (e) { if (!(e instanceof Refus)) throw e; return { acces: e.message }; }
   const tests = {};
-  if (!env.SYLOB_REQUETE_FACTURES) tests.factures = { absente: true };
-  for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['factures', env.SYLOB_REQUETE_FACTURES]]) {
-    if (!code) continue;
+  let lienCommandes = null, idsCommandes = new Set();
+  for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['livraisons', env.SYLOB_REQUETE_LIVRAISONS], ['factures', env.SYLOB_REQUETE_FACTURES]]) {
+    if (!code) { tests[nom] = { absente: true }; continue; }
     try {
       const { lignes, suite } = await requeteSylob(env, code.trim());
       const recues = [...new Set(lignes.flatMap(Object.keys))];
+      if (nom === 'livraisons') {
+        const c = colonnesLivraison(lignes);
+        tests[nom] = {
+          nombre: lignes.length, suite, recues, exemple: lignes[0],
+          manquantes: lignes.length ? Object.keys(ATTENDUES).filter(k => !c[k]).map(k => ATTENDUES[k]) : [],
+          utilisees: Object.values(c).filter(Boolean), lienCommandes: !!lienCommandes,
+          rattachees: lignes.filter(l => idsCommandes.has(String(l[c.lien] ?? '').trim())).length,
+        };
+        continue;
+      }
+      if (nom === 'commandes' && (lienCommandes = colonneLien(lignes))) idsCommandes = new Set(lignes.map(l => String(l[lienCommandes] ?? '').trim()).filter(Boolean));
       tests[nom] = {
         nombre: lignes.length, suite, recues,
         manquantes: lignes.length ? COLONNES[nom].filter(c => !recues.includes(c) && !(c === 'Etat' && ETATS_SEPARES.every(e => recues.includes(e)))) : [],
-        etats: nom === 'commandes' ? [...new Map(lignes.map(etatLigne).filter(e => e.etat).map(e => [e.etat, e.st]))].slice(0, 20) : undefined,
+        etats: nom === 'commandes' ? [...new Map(lignes.map(etatLigne).filter(e => e.etat).map(e => [e.etat, e.partiel ? 'p' : e.st]))].slice(0, 20) : undefined,
         exemple: lignes[0],
       };
     } catch (e) { if (!(e instanceof Refus)) throw e; tests[nom] = { erreur: e.message }; }
@@ -145,13 +204,24 @@ const ETATS_SEPARES = ['EtatProduction', 'EtatLivraison', 'EtatFacturation'];
 const REGLES_AVANCEMENT = [[/partiel|cours/, 1], [/^$|^non|^pas|faux|aucun/, 0], [/termin|total|complet|sold|vrai/, 2], [/commenc/, 1]];
 const avancement = v => REGLES_AVANCEMENT.find(([m]) => m.test(sansAccent(v)))?.[1] ?? null;
 function etatLigne(l) {
-  if (l.Etat || !ETATS_SEPARES.some(e => e in l)) return { etat: String(l.Etat ?? ''), st: classerEtat(l.Etat) };
+  if (l.Etat || !ETATS_SEPARES.some(e => e in l)) {
+    const st = classerEtat(l.Etat);
+    return { etat: String(l.Etat ?? ''), st, partiel: st === 1 && /partiel.*livr|livr.*partiel/.test(sansAccent(l.Etat)) };
+  }
   const [production, livraison, facturation] = ETATS_SEPARES.map(e => avancement(l[e]));
   const lancee = avancement(l.ProductionLancee ?? l.RevueCommande);
   const etat = `${'ProductionLancee' in l ? 'Production lancée : ' + (l.ProductionLancee || '-') : 'Revue : ' + (l.RevueCommande || '-')}, production terminée : ${l.EtatProduction || '-'}, livraison : ${l.EtatLivraison || '-'}, facturation : ${l.EtatFacturation || '-'}`;
-  if ([lancee, production, livraison, facturation].includes(null)) return { etat, st: null };
+  if ([lancee, production, livraison, facturation].includes(null)) return { etat, st: null, partiel: false };
   // Une ligne facturée avant d'être livrée reste affichée selon sa livraison
-  return { etat, st: livraison === 2 ? (facturation === 2 ? 3 : 2) : livraison || production || lancee ? 1 : 0 };
+  return { etat, st: livraison === 2 ? (facturation === 2 ? 3 : 2) : livraison || production || lancee ? 1 : 0, partiel: livraison === 1 };
+}
+// Les quantités réellement livrées précisent l'état. Une ligne que Sylob dit terminée le reste, même livrée en moins.
+function preciser(e, l, qty, livs) {
+  if (!livs) return { ...e, liv: null, livs: [] };
+  const liv = !livs.length ? 0 : livs.every(x => x.qty === null) ? null : Math.round(livs.reduce((a, x) => a + (x.qty || 0), 0) * 1e6) / 1e6;
+  if (e.st === null || e.st > 1 || !(liv > 0)) return { ...e, liv, livs };
+  if (qty !== null && liv >= qty) return { ...e, st: avancement(l.EtatFacturation) === 2 && l.EtatFacturation ? 3 : 2, partiel: false, liv, livs };
+  return { ...e, st: 1, partiel: true, liv, livs };
 }
 const nombreSylob = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[\s\u00a0\u202f]/g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 function dateSylob(v) {
@@ -161,26 +231,32 @@ function dateSylob(v) {
   if ((m = t.match(/^(\d\d)\/(\d\d)\/(\d{4})/))) return `${m[3]}-${m[2]}-${m[1]}`;
   return /^\d{12,13}$/.test(t) ? new Date(+t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }) : null;
 }
-function commandesSylob(lignes) {
-  const par = new Map();
+function commandesSylob(lignes, livraisons = null) {
+  const par = new Map(), lien = livraisons && colonneLien(lignes);
   for (const l of lignes) {
     const id = String(l.NumeroCommande ?? '').trim();
     if (!id) continue;
     if (!par.has(id)) par.set(id, []);
+    const qty = nombreSylob(l.Quantite);
     par.get(id).push({
       n: String(l.NumeroLigne ?? ''), po: String(l.ReferenceAchat ?? ''), ref: String(l.CodeArticle ?? ''), des: String(l.Designation ?? '') || String(l.CodeArticle ?? '') || 'Article',
-      qty: nombreSylob(l.Quantite), price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison), ...etatLigne(l),
+      qty, price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison),
+      ...preciser(etatLigne(l), l, qty, livraisons && (livraisons.get(String(l[lien] ?? '').trim()) || [])),
     });
   }
   return [...par].map(([id, ls]) => {
     const etapes = ls.map(l => l.st), connu = etapes.every(e => e !== null), min = Math.min(...etapes), max = Math.max(...etapes);
     // Une commande n'est livrée que si toutes ses lignes le sont
     const st = !connu ? null : min === 0 && max > 0 ? 1 : min;
+    // Au moins une livraison, mais pas tout : la commande est livrée en partie
+    const partiel = st === 1 && ls.some(l => l.partiel || l.st > 1);
+    const part = l => l.st > 1 ? 1 : l.partiel ? (l.liv > 0 && l.qty ? Math.min(l.liv / l.qty, 1) : 0.5) : 0;
+    const faites = ls.flatMap(l => l.livs.map(x => x.date)).filter(Boolean).sort();
     const dates = ls.filter(l => l.due && (st > 1 || !(l.st > 1))).map(l => l.due).sort();
     return {
-      id, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
+      id, partiel, part: partiel ? Math.round(ls.reduce((a, l) => a + part(l), 0) / ls.length * 100) : null, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
       des: ls[0].des + (ls.length > 1 ? ` et ${ls.length - 1} autre${ls.length > 2 ? 's' : ''} ligne${ls.length > 2 ? 's' : ''}` : ''),
-      qty: ls.length === 1 ? ls[0].qty : null, due: (st > 1 ? dates.at(-1) : dates[0]) || null,
+      qty: ls.length === 1 ? ls[0].qty : null, due: (st > 1 ? faites.at(-1) || dates.at(-1) : dates[0]) || null,
       total: ls.every(l => l.qty !== null && l.price !== null) ? Math.round(ls.reduce((a, l) => a + l.qty * l.price, 0) * 100) / 100 : null,
       lignes: ls, docs: [],
     };
@@ -200,7 +276,9 @@ async function rafraichirSylob(env) {
   try {
     const m = manquesSylob(env);
     if (m.length) throw new Refus('Des réglages Sylob manquent dans Cloudflare.');
-    donnees = JSON.stringify(commandesSylob((await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim())).lignes));
+    const { lignes } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), { livraisons, souci } = await lireLivraisons(env, lignes);
+    donnees = JSON.stringify(commandesSylob(lignes, livraisons));
+    erreur = souci;
     bon = Date.now();
   } catch (e) {
     if (!(e instanceof Refus)) console.error(e);
@@ -218,6 +296,6 @@ async function lireEtat(env) {
   const [e, c] = await env.DB.batch([env.DB.prepare('SELECT * FROM etat WHERE id = 1'), env.DB.prepare('SELECT * FROM sylob WHERE id = 1')]);
   const { version } = e.results[0], S = JSON.parse(e.results[0].donnees), l = c.results[0] || {};
   if (S.source !== 'sylob') return { version, S };
-  const quand = l.bon ? ` Dernière lecture réussie le ${new Date(l.bon).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}.` : '';
+  const quand = l.bon && l.bon < l.lu ? ` Dernière lecture réussie le ${new Date(l.bon).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}.` : '';
   return { version, S: { ...S, orders: JSON.parse(l.donnees || '[]'), invoices: [], quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
 }
