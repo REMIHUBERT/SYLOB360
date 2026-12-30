@@ -1,5 +1,9 @@
 # Versions
 
+## 1.9.0
+- Commentaire visible et modifiable depuis la liste des commandes : une colonne sur grand écran, un bouton et une ligne sous la commande sur écran étroit.
+- La recherche trouve aussi un mot du commentaire, et la liste peut être triée par commentaire.
+
 ## 1.8.0
 - Commentaire général de la commande affiché dans son détail, si la requête des commandes donne la colonne `CommentaireGeneral`.
 - Première écriture dans Sylob : le client peut modifier ce commentaire tant que la commande n'est pas livrée. Désactivé tant que le secret `SYLOB_ACTION_COMMENTAIRE` n'est pas ajouté.
