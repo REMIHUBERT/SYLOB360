@@ -30,6 +30,7 @@ async function preparer(db) {
     db.prepare('CREATE TABLE IF NOT EXISTS reglages (nom TEXT PRIMARY KEY, valeur TEXT NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS essais (ip TEXT PRIMARY KEY, nb INTEGER NOT NULL, debut INTEGER NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS sylob (id INTEGER PRIMARY KEY, lu INTEGER NOT NULL, bon INTEGER NOT NULL, donnees TEXT, erreur TEXT)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS commentaires (id INTEGER PRIMARY KEY, quand INTEGER NOT NULL, commande TEXT NOT NULL, avant TEXT NOT NULL, apres TEXT NOT NULL, role TEXT NOT NULL, resultat TEXT NOT NULL)'),
     db.prepare("INSERT OR IGNORE INTO reglages VALUES ('cle', ?)").bind(hex(crypto.getRandomValues(new Uint8Array(32)))),
   ]);
   cleBase = (await db.prepare("SELECT valeur FROM reglages WHERE nom = 'cle'").first()).valeur;
@@ -98,6 +99,18 @@ async function api(req, env, url, role) {
     await erp.choisirSource(b);
     const { version, S } = await lireEtat(env);
     return json({ version, role, S: vuePour(role, S) });
+  }
+  // Seule écriture dans Sylob : le commentaire général d'une commande
+  const com = p.match(/^commandes\/([^/]+)\/commentaire$/);
+  if (com) {
+    let id; try { id = decodeURIComponent(com[1]); } catch { throw new Refus('Adresse inconnue.', 404); }
+    let resultat;
+    try { resultat = await ecrireCommentaire(env, id, b, role); }
+    // Le détail d'un refus de Sylob peut citer un réglage ou un utilisateur : réservé au côté ERP
+    catch (e) { if (e instanceof Refus && e.statut === 502 && role !== 'erp' && !/pas répondu à temps/.test(e.message)) throw new Refus('Le commentaire n’a pas pu être enregistré. Réessayez dans un instant.', 502); throw e; }
+    if (resultat.change) await erp.noterEcriture(`Le portail modifie le commentaire de la commande ${id} dans Sylob.`, `POST /rest/v2/action/${env.SYLOB_ACTION_COMMENTAIRE.trim()}/execute`, { listeInstance: [{ identifiant: resultat.identifiant, [resultat.champ]: resultat.apres }], ancien_commentaire: resultat.avant });
+    const { version, S } = await lireEtat(env);
+    return json({ version, role, S: vuePour(role, S), resultat: resultat.change });
   }
   // Avec Sylob, l'application lit seulement
   if (!['erp/noms', 'erp/zero'].includes(p) && (await erp.lire()).S.source === 'sylob') throw new Refus('Avec les commandes Sylob, l’application est en lecture seule.', 409);
