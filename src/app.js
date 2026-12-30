@@ -61,7 +61,10 @@ function rafraichir(){const a=document.activeElement,[n]=lieu();
  if(!($('pb').contains(a)&&/^(INPUT|SELECT)$/.test(a.tagName)))panel()}
 // Une action : bouton bloqué pendant l'envoi, message clair en cas de refus
 async function action(b,fn){const t=b?.textContent;if(b){b.disabled=true;b.textContent='Envoi…'}occupe++;
- try{await fn()}catch(e){toast(e.message)}finally{occupe--;if(b){b.disabled=false;b.textContent=t}}}
+ try{await fn()}catch(e){toast(e.message);if(e.detail)montrerErreur(e)}finally{occupe--;if(b){b.disabled=false;b.textContent=t}}}
+
+// Le détail technique, pour le présentateur seulement : le serveur ne l'envoie pas au client
+function montrerErreur(e){$('dlg').setAttribute('aria-label','Détail de l’erreur');$('dlg').innerHTML=`<div class="inv"><h2>Détail de l’erreur</h2><p>${esc(e.message)}</p><pre class="err" tabindex="0">${esc(e.detail)}</pre><div class="acts"><button class="go" data-close>Fermer</button></div></div>`;if(!$('dlg').open)$('dlg').showModal()}
 
 /* ---------- Écrans ---------- */
 const etat=o=>o.partiel?'Livrée en partie':STEPS[o.st]??(o.etat||'État inconnu');
@@ -132,16 +135,16 @@ function documents(o){if(!S.docs&&!S.deposer)return'';
  const l=[...docsDe('c',o.id).map(d=>[d,'Commande']),...bl.flatMap(b=>docsDe('b',b).map(d=>[d,'Livraison '+b])),...fa.flatMap(f=>docsDe('f',f).map(d=>[d,'Facture '+f]))];
  return`<section class="com"><h2>Documents</h2>${l.length?`<ul class="docs">${l.map(([d,q])=>`<li>${doc(d)}<span>${esc([q,d.nature,d.date&&fc(d.date)].filter(Boolean).join(', '))}</span></li>`).join('')}</ul>`:'<p class="sub">Aucun document pour le moment.</p>'}${S.deposer?`<label class="drop" id="drop"><input type="file" id="file" multiple data-oid="${esc(o.id)}"><b id="depot">Déposer un document</b><small>Plan, certificat, cahier des charges. 10 Mo au plus. Il est envoyé aussitôt à l’entreprise.</small></label>`:''}</section>`}
 async function telechargerDoc(f){const r=await fetch('/api/documents/'+encodeURIComponent(f)).catch(()=>{throw new Error('Pas de connexion. Vérifiez le réseau, puis réessayez.')});if(r.status===401)return location.reload();
- if(!r.ok)throw new Error((await r.json().catch(()=>({}))).erreur||'Le document n’a pas pu être téléchargé.');
+ if(!r.ok){const d=await r.json().catch(()=>({}));throw Object.assign(new Error(d.erreur||'Le document n’a pas pu être téléchargé.'),{detail:d.detail})}
  const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=decodeURIComponent((r.headers.get('content-disposition')||'').split("''")[1]||'document');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3e4);toast(`${a.download} téléchargé.`)}
 // Un fichier à la fois ; ceux déjà passés restent déposés si un suivant est refusé
-async function deposerSylob(files,oid){const faits=[];let refus='';
+async function deposerSylob(files,oid){const faits=[];let refus='',detail='';
  for(const f of files){const t=$('depot');if(t)t.textContent=`Envoi de ${f.name}…`;
   try{if(f.size>10485760)throw new Error('Le fichier dépasse 10 Mo.');
    const r=await fetch(`/api/commandes/${encodeURIComponent(oid)}/documents`,{method:'POST',headers:{'content-type':'application/octet-stream','x-nom':encodeURIComponent(f.name)},body:f}).catch(()=>{throw new Error('Envoi interrompu. Vérifiez le réseau.')});
-   if(r.status===401)return location.reload();const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.erreur||'Une erreur est survenue.');recevoir(d);faits.push(d.resultat)}
-  catch(e){refus+=`${f.name} : ${e.message} `}}
- vue();panel();if(refus)throw new Error(refus+(faits.length?`Déposé : ${faits.join(', ')}.`:''));toast(faits.length>1?`${faits.length} documents déposés dans Sylob.`:`${faits[0]} déposé dans Sylob.`)}
+   if(r.status===401)return location.reload();const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.erreur||'Une erreur est survenue.'),{detail:d.detail});recevoir(d);faits.push(d.resultat)}
+  catch(e){refus+=`${f.name} : ${e.message} `;detail||=e.detail||''}}
+ vue();panel();if(refus)throw Object.assign(new Error(refus+(faits.length?`Déposé : ${faits.join(', ')}.`:'')),{detail});toast(faits.length>1?`${faits.length} documents déposés dans Sylob.`:`${faits[0]} déposé dans Sylob.`)}
 const commandeSylob=o=>{const suivi=o.lignes.some(l=>l.liv>0||l.livs?.length);return`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">Commande ${esc(o.id)}</h1><p>${quand(o)}${o.po?`<br>Votre référence d’achat : ${esc(o.po)}`:''}</p></div>${statut(o)}</div>
   <table class="stack num"><thead><tr><th>Article</th><th>Désignation</th><th class="r">Quantité</th>${suivi?'<th class="r">Livré</th>':''}<th class="r">Prix unitaire HT</th><th>Prévue le</th><th class="r">Statut</th></tr></thead><tbody>${o.lignes.map(l=>`<tr><td data-l="Article"><b>${esc(l.ref)}</b></td><td data-l="Désignation">${esc(l.des)}</td><td data-l="Quantité" class="r">${ou(l.qty,nb)}</td>${suivi?`<td data-l="Livré" class="r livre">${livre(l)}</td>`:''}<td data-l="Prix unitaire HT" class="r">${ou(l.price,eur)}</td><td data-l="Prévue le">${ou(l.due,fc)}</td><td data-l="Statut" class="r">${statut(l)}</td></tr>${suite(l,suivi?7:6)}`).join('')}</tbody></table>
   ${o.total===null?'':`<p class="total" style="margin-top:20px"><span>Total HT</span><b class="num">${eur(o.total)}</b></p>`}${commentaire(o)}${documents(o)}`};
@@ -237,7 +240,7 @@ function montrer(fresh,msg,cible){S.fresh=fresh;if(!wide())S.open=false;const [n
 /* ---------- Facture ---------- */
 const lignes=f=>[['Total HT',ht(f)],['TVA 20 %',tva(f)],['Total TTC',ttc(f)]];
 function ouvrir(id){const f=S.invoices.find(x=>x.id===+id);lu(`Le portail lit la facture ${f.id}.`,'GET /factures/'+f.id,{numero:f.id,total_ttc:ttc(f),devise:'EUR'});
- $('dlg').innerHTML=`<div class="inv"><div class="ohead"><div><h2>Facture ${f.id}</h2><p class="sub">${esc(S.names.co)} pour ${esc(S.names.cl)}</p></div><div class="d num">Émise le ${fc(f.date)}<br>Échéance le ${fc(f.due)}</div></div><p><b>${esc(f.des)}</b> (${f.ref})</p><p class="sub num">${nb(f.qty)} pièces à ${eur(f.price)} HT. Commande ${f.oid}, achat ${esc(f.po)}.</p><dl class="num">${lignes(f).map(([a,b])=>`<div><dt>${a}</dt><dd>${eur(b)}</dd></div>`).join('')}</dl><div class="acts"><button class="go" data-pdf="${f.id}">Télécharger le PDF</button><button data-close>Fermer</button></div></div>`;if(!$('dlg').open)$('dlg').showModal()}
+ $('dlg').setAttribute('aria-label','Facture');$('dlg').innerHTML=`<div class="inv"><div class="ohead"><div><h2>Facture ${f.id}</h2><p class="sub">${esc(S.names.co)} pour ${esc(S.names.cl)}</p></div><div class="d num">Émise le ${fc(f.date)}<br>Échéance le ${fc(f.due)}</div></div><p><b>${esc(f.des)}</b> (${f.ref})</p><p class="sub num">${nb(f.qty)} pièces à ${eur(f.price)} HT. Commande ${f.oid}, achat ${esc(f.po)}.</p><dl class="num">${lignes(f).map(([a,b])=>`<div><dt>${a}</dt><dd>${eur(b)}</dd></div>`).join('')}</dl><div class="acts"><button class="go" data-pdf="${f.id}">Télécharger le PDF</button><button data-close>Fermer</button></div></div>`;if(!$('dlg').open)$('dlg').showModal()}
 function pdf(f){// PDF d'une page, écrit à la main pour ne dépendre d'aucune bibliothèque
  const T=s=>String(s).replace(/[\u202f\u00a0]/g,' ').replace(/’/g,"'").replace(/€/g,'\x80').replace(/[^\x00-\xff]/g,'?').replace(/[\\()]/g,'\\$&');
  const w=(s,z)=>[...T(s)].reduce((a,c)=>a+(/[ ,.]/.test(c)?.278:.556),0)*z,o=[];

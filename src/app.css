@@ -124,3 +124,4 @@ nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid 
 .docs li:has(.doc){align-items:center;padding:5px 0}.docs .doc span{flex:initial;color:inherit;font-size:inherit}span.doc{color:var(--ink)}
 .docsc{display:grid;justify-items:start}.serre .doc{min-height:26px;padding:0;font-size:15px}
 @media(max-width:600px){.stack td:has(.docsc:empty){display:none}.docs li:has(.doc)>span{width:100%}.docsc{justify-items:end}.stack .doc{min-height:40px}.docs li:has(.doc){flex-wrap:wrap;gap:0 14px;justify-content:flex-start}}
+.err{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:55vh;overflow:auto;background:#f4f6fa;padding:12px}

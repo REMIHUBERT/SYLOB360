@@ -245,11 +245,17 @@ async function appelerAction(env, nom, operation, corps, delai) {
   if (corps) headers['content-type'] = 'application/json';
   const r = await joindre(`${adresse(env.SYLOB_URL, 'SYLOB_URL')}/rest/v2/action/${code}/${operation}`, { method: corps ? 'POST' : 'GET', headers, body: corps && JSON.stringify(corps) }, 'Sylob', delai);
   if (operation === 'executeDownload' && r.ok && !/json/.test(r.headers.get('content-type') || '')) return r;
-  const d = await r.json().catch(() => null), dit = [d?.errors, d?.status?.warnings, d?.status?.messages].flat().map(x => x?.message ?? x).filter(x => typeof x === 'string').join(' ').slice(0, 400);
+  const texte = await r.text().catch(() => ''); let d = null; try { d = JSON.parse(texte); } catch { /* réponse qui n'est pas du JSON */ }
+  const dit = [d?.errors, d?.status?.warnings, d?.status?.messages].flat().map(x => x?.message ?? x).filter(x => typeof x === 'string').join(' ').slice(0, 400);
   if (r.status === 429) throw new Refus('Sylob limite le nombre d’appels. Réessayez dans une minute.', 502);
   if (r.status === 401 || r.status === 403) { jetons = {}; throw new Refus(`Sylob refuse l’accès aux actions (code ${r.status}). Vérifiez que l’application a une licence de type « API » et un rôle qui permet l’écriture. ${dit}`.trim(), 502); }
   if (r.status === 404) throw new Refus(`Sylob ne connaît pas l’action ${code}, ou l’élément à modifier (code 404). ${dit}`.trim(), 502);
-  if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). ${dit}`.trim(), 502);
+  if (!r.ok) {
+    const e = new Refus(`Sylob répond une erreur (code ${r.status}). ${dit}`.trim(), 502);
+    // La réponse complète, montrée seulement au présentateur : c'est elle qui dit ce que Sylob n'a pas trouvé
+    e.detail = `Appel : ${code}/${operation}\nRéponse de Sylob (code ${r.status}) : ${texte.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 2000) || '(vide)'}`;
+    throw e;
+  }
   // Une donnée verrouillée par un utilisateur de Sylob revient en 200, avec success à false
   // La description d'une action de téléchargement ne porte pas de statut
   if (d?.status?.success !== true && !(operation === 'describe' && d?.schema && d.status?.success !== false)) throw new Refus(`Sylob n’a pas exécuté l’action. ${dit}`.trim(), 502);
@@ -422,7 +428,13 @@ const nomPropre = v => String(v ?? '').normalize('NFC').split(/[\\/]/).pop().rep
 async function telechargerDocument(env, f) {
   const { S } = await lireEtat(env), d = S.docs && Object.values(S.docs).flatMap(t => Object.values(t)).flat().find(x => x.f === f);
   if (S.source !== 'sylob' || !d || !env.SYLOB_ACTION_TELECHARGER) throw new Refus('Document introuvable.', 404);
-  const r = await appelerAction(env, 'SYLOB_ACTION_TELECHARGER', 'executeDownload', { idDocument: f }, DELAI_FICHIER);
+  const r = await appelerAction(env, 'SYLOB_ACTION_TELECHARGER', 'executeDownload', { idDocument: f }, DELAI_FICHIER).catch(async e => {
+    if (e.detail) {
+      const l = await requeteSylob(env, env.SYLOB_REQUETE_DOCUMENTS.trim()).then(x => x.lignes.find(l => Object.values(l).some(v => String(v ?? '').trim() === f))).catch(() => null);
+      e.detail += `\nIdentifiant envoyé (idDocument) : ${f}${l ? `, lu dans la colonne ${Object.keys(l).filter(k => valeurs(l, k) === f).join(', ')}\nLigne de la requête des documents : ${JSON.stringify(l)}` : ''}`;
+    }
+    throw e;
+  });
   if (!(r instanceof Response)) throw new Refus('Sylob n’a pas renvoyé de fichier.', 502);
   // Le nom donné par la requête peut ne pas avoir d'extension
   let nom = nomPropre(d.nom) || 'document';
@@ -466,6 +478,7 @@ async function deposerDocument(env, id, req, role) {
   catch (e) {
     if (e instanceof Refus && /ne répond pas|injoignable/.test(e.message)) { e.message = 'Sylob n’a pas répondu à temps. Le document a peut-être été déposé : vérifiez dans quelques secondes.'; throw e; }
     if (e instanceof Refus) await conclure('refusé : ' + e.message);
+    if (e.detail) e.detail += `\nIdentifiant de commande envoyé (idInstanceEntite) : ${interne}, lu dans la colonne ${colonneIdCommande(lignes)}\nEntité de l’action : ${depot.entite}\nNature de document : ${corps.idNatureDocument || (depot.nature ? 'acceptée par l’action, non envoyée' : 'non demandée')}\nFichier : ${complet}, ${TYPES[ext]}, ${octets.length} octets`;
     if (/existe d[ée]j/i.test(e.message)) throw new Refus(`Un document nommé « ${complet} » existe déjà. Renommez votre fichier, puis déposez-le à nouveau.`, 409);
     throw e;
   }

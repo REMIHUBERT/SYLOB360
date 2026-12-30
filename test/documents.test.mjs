@@ -21,10 +21,11 @@ const faux = http.createServer(async (q, r) => {
     // Comme le vrai Sylob : un fichier n'est pas du JSON, l'appel doit accepter tous les formats
     if (!/\*\/\*/.test(q.headers.accept)) return dire(406, {});
     const f = ged.get(JSON.parse(corps).idDocument);
-    if (mode === 'panne') return dire(500, { errors: [{ message: 'com.sylob.interne' }] });
+    if (mode === 'panne') return dire(500, { errors: [{ message: 'com.sylob.interne', detail: 'Unable to find DocumentEntite' }] });
     r.writeHead(200, { 'content-type': 'application/pdf' }); return r.end(f);
   }
   if (chemin === '/rest/v2/action/DEP/describe') return dire(200, { action: { type: 'TeleversementDocument', entity: entite }, schema: { properties: { idInstanceEntite: {}, idNatureDocument: {}, file: { type: 'file' } }, required: ['file'] }, status: { success: true } });
+  if (chemin === '/rest/v2/action/DEP/execute' && mode === 'panne') return dire(500, { errors: [{ message: 'Indisponible', detail: 'Panne GED' }] });
   if (chemin === '/rest/v2/action/DEP/execute') {
     const b = JSON.parse(corps), [, type, nom, contenu] = b.file.match(/^data:([^;]+);charset=UTF-8;filename=([^;]+);base64,(.*)$/s);
     if (docs.some(d => d[2] === nom)) return dire(400, { errors: [{ message: `Un document portant le nom de "${nom}" existe déjà.` }] });
@@ -62,7 +63,9 @@ test('téléchargement : fichier transmis, extension ajoutée, document non affi
   assert.equal((await client.brut('documents/ged-secret')).status, 404);
   assert.equal((await s.fetch('/api/documents/ged-1')).status, 401);
   mode = 'panne'; const p = await client.brut('documents/ged-1'); mode = 'normal';
-  assert.equal(p.status, 502); assert.doesNotMatch(await p.text(), /com\.sylob/);
+  assert.equal(p.status, 502); assert.doesNotMatch(await p.text(), /com\.sylob|DocumentEntite|idDocument/);
+  mode = 'panne'; const q = await (await erp.brut('documents/ged-1')).json(); mode = 'normal';
+  assert.match(q.detail, /Unable to find DocumentEntite/); assert.match(q.detail, /ged-1, lu dans la colonne IdentifiantDocument/);
 });
 test('dépôt : rattaché à la commande, contenu intact, visible aussitôt', async () => {
   const contenu = new Uint8Array(70001).map((_, i) => i * 7);
@@ -85,6 +88,11 @@ test('dépôt : doublon, type, taille, commande inconnue et envoi d’un autre s
   assert.equal((await client.brut('commandes/C2/documents', { method: 'POST', body: 'x', headers: { 'content-type': 'text/plain' } })).status, 415);
   entite = 'CommandeAchat'; assert.match((await erp.deposer('C2', 'b.pdf', 'x')).erreur, /commande client/); entite = 'CommandeVente';
   assert.equal(recus.length, n);
+});
+test('dépôt refusé par Sylob : détail complet pour le présentateur seulement', async () => {
+  mode = 'panne'; const a = await erp.deposer('C1', 'panne.pdf', 'x'), b = await client.deposer('C1', 'panne.pdf', 'x'); mode = 'normal';
+  assert.match(a.detail, /Panne GED/); assert.match(a.detail, /cde-0001, lu dans la colonne IdentifiantCommande/);
+  assert.equal(b.statut, 502); assert.doesNotMatch(JSON.stringify(b), /Panne GED|cde-0001, lu/);
 });
 test('dépôt : 10 Mo acceptés', async () => { assert.equal((await client.deposer('C1', 'grand.pdf', new Uint8Array(10485760))).statut, 200); assert.equal(recus.at(-1).octets.length, 10485760); });
 test('test de liaison : lien, comptes et actions', async () => {

@@ -1,5 +1,8 @@
 # Versions
 
+## 2.0.2
+- Quand Sylob refuse un téléchargement ou un dépôt, le présentateur voit la réponse complète de Sylob et les identifiants envoyés. Le client garde un message simple.
+
 ## 2.0.1
 - Téléchargement d'un document : l'appel à Sylob accepte tous les formats de fichier. Sylob le refusait avec le code 406, car il n'acceptait que du JSON.
 
