@@ -31,25 +31,27 @@ main{padding:clamp(18px,2vw,28px) clamp(16px,3vw,40px) 72px;max-width:1240px}
 /* Statuts : une couleur de la charte par étape */
 .st{display:inline-block;white-space:nowrap;padding:3px 12px;border-radius:300px;font-weight:600;font-size:14px;line-height:1.4;background:#e3e6ec;color:var(--ink)}
 .st.long{white-space:normal;border-radius:10px;text-align:left}
+.sp{background:linear-gradient(90deg,var(--turquoise) var(--p),#bdeae8 var(--p))}
+.livre small{display:block;font-size:14px;color:var(--soft)}.reste{color:var(--red);font-weight:600;font-size:14px;margin-left:4px}
 .s0{background:var(--blue);color:#fff}.s1{background:var(--yellow)}.s2{background:var(--turquoise)}.s3{background:var(--ink);color:#fff}.st.non{background:var(--red);color:#fff}
 .puces{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-.puces button{display:flex;align-items:center;gap:8px;padding:6px 16px;border-color:var(--rule);background:var(--bg);color:var(--ink)}
+.puces button{display:flex;align-items:center;gap:8px;padding:6px 13px;border-color:var(--rule);background:var(--bg);color:var(--ink)}
 .puces button::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--c,var(--deg))}
 .puces button:hover{border-color:var(--ink)}.puces button[aria-pressed=true]{background:var(--tint);border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .fresh{background:var(--tint);box-shadow:-14px 0 var(--tint),14px 0 var(--tint)}
 /* Liste : une commande par ligne, le statut au bout */
 .liste{container-type:inline-size;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
-.order,.entete{display:grid;grid-template-columns:104px minmax(0,1fr) 116px 100px 112px 128px;gap:0 16px;align-items:center;padding:0 16px}
-.sansref .order,.sansref .entete{grid-template-columns:104px minmax(0,1fr) 100px 112px 128px}.sansref .po{display:none}
+.order,.entete{display:grid;grid-template-columns:104px minmax(0,1fr) 116px 100px 112px 132px;gap:0 16px;align-items:center;padding:0 16px}
+.sansref .order,.sansref .entete{grid-template-columns:104px minmax(0,1fr) 100px 112px 132px}.sansref .po{display:none}
 .entete{min-height:36px;background:var(--tint);color:var(--soft);font-size:14px;font-weight:600}
 .order{min-height:44px;color:inherit;text-decoration:none;border-top:1px solid var(--rule)}
 .order:hover{background:var(--pale)}.order:focus-visible{outline-offset:-3px}.order.fresh{background:var(--tint);box-shadow:inset 5px 0 var(--yellow)}
 .order>*,.entete>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.order .n{font-weight:700;color:var(--blue)}.order .po,.order .t em{color:var(--soft);font-style:normal}
 .order .t{font-weight:600}.m,.order .e,.entete .e{text-align:right}
 @media(hover:hover) and (pointer:fine){.order{min-height:38px}}
-.order .st:not(.long){min-width:112px;text-align:center}
-@container(max-width:960px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 92px 104px 124px}.liste .po{display:none}}
-@container(max-width:760px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 92px 124px;gap:0 12px}.liste .m{display:none}}
+.order .st:not(.long){min-width:126px;padding-inline:8px;text-align:center}
+@container(max-width:960px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 92px 104px 128px}.liste .po{display:none}}
+@container(max-width:760px){.liste .order,.liste .entete{grid-template-columns:96px minmax(0,1fr) 92px 128px;gap:0 12px}.liste .m{display:none}}
 @container(max-width:520px){.liste .entete{display:none}.liste .order{grid-template-columns:minmax(0,1fr) auto;padding:7px 12px;gap:2px 10px}.order .n{order:1}.order .e{order:2}.order .t{order:3}.order .l{order:4;text-align:right;color:var(--soft);font-size:15px}}
 .ohead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;margin-bottom:14px}
 .ohead h3{font-size:21px}.ohead .d{text-align:right}.ohead .d b{font-size:18px}

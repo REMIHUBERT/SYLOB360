@@ -64,9 +64,11 @@ async function action(b,fn){const t=b?.textContent;if(b){b.disabled=true;b.textC
  try{await fn()}catch(e){toast(e.message)}finally{occupe--;if(b){b.disabled=false;b.textContent=t}}}
 
 /* ---------- Écrans ---------- */
-const etat=o=>STEPS[o.st]??(o.etat||'État inconnu');
+const etat=o=>o.partiel?'Livrée en partie':STEPS[o.st]??(o.etat||'État inconnu');
 // Le statut coloré, au bout de la commande et au bout de chaque ligne
-const statut=o=>`<span class="st ${o.st===null?etat(o).length>20?'long':'':'s'+o.st}">${esc(etat(o))}</span>`;
+// Une livraison partielle se remplit à hauteur de ce qui est livré
+const part=o=>o.part??(o.liv>0&&o.qty?Math.min(100,Math.round(o.liv/o.qty*100)):50);
+const statut=o=>o.partiel?`<span class="st sp" style="--p:${part(o)}%">${etat(o)}</span>`:`<span class="st ${o.st===null?etat(o).length>20?'long':'':'s'+o.st}">${esc(etat(o))}</span>`;
 const montant=o=>sylob()?o.total:cents(o.qty*o.price);
 const quand=o=>!o.due?'Date de livraison à confirmer':`<b>${o.st>1?'Livrée':'Livraison prévue'} le ${fd(o.due)}</b>`;
 const V={
@@ -89,15 +91,18 @@ const V={
 };
 // Une commande Sylob peut avoir plusieurs lignes
 const ou=(v,f)=>v===null||v===undefined||v===''?'':f(v);
-const commandeSylob=o=>`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">Commande ${esc(o.id)}</h1><p>${quand(o)}${o.po?`<br>Votre référence d’achat : ${esc(o.po)}`:''}</p></div>${statut(o)}</div>
-  <table class="stack num"><thead><tr><th>Article</th><th>Désignation</th><th class="r">Quantité</th><th class="r">Prix unitaire HT</th><th>Livraison</th><th class="r">Statut</th></tr></thead><tbody>${o.lignes.map(l=>`<tr><td data-l="Article"><b>${esc(l.ref)}</b></td><td data-l="Désignation">${esc(l.des)}</td><td data-l="Quantité" class="r">${ou(l.qty,nb)}</td><td data-l="Prix unitaire HT" class="r">${ou(l.price,eur)}</td><td data-l="Livraison">${ou(l.due,fc)}</td><td data-l="Statut" class="r">${statut(l)}</td></tr>`).join('')}</tbody></table>
-  ${o.total===null?'':`<p class="total" style="margin-top:20px"><span>Total HT</span><b class="num">${eur(o.total)}</b></p>`}`;
+// Quantité livrée, reste à livrer, puis le détail de chaque livraison
+const livre=l=>`<div>${l.liv===null?(l.livs.length?'':'-'):`<b>${nb(l.liv)}</b>`}${l.partiel&&l.liv!==null&&l.qty!==null?` <span class="reste">reste ${nb(l.qty-l.liv)}</span>`:''}${l.livs.map(x=>`<small>${[x.qty===null?'':nb(x.qty),x.date?'le '+fc(x.date):'',x.num?`(${esc(x.num)})`:''].filter(Boolean).join(' ')}</small>`).join('')}</div>`;
+const commandeSylob=o=>{const suivi=o.lignes.some(l=>l.liv>0||l.livs?.length);return`<p><a href="#commandes">Toutes les commandes</a></p><div class="top" style="margin-top:10px"><div><h1 tabindex="-1">Commande ${esc(o.id)}</h1><p>${quand(o)}${o.po?`<br>Votre référence d’achat : ${esc(o.po)}`:''}</p></div>${statut(o)}</div>
+  <table class="stack num"><thead><tr><th>Article</th><th>Désignation</th><th class="r">Quantité</th>${suivi?'<th class="r">Livré</th>':''}<th class="r">Prix unitaire HT</th><th>Prévue le</th><th class="r">Statut</th></tr></thead><tbody>${o.lignes.map(l=>`<tr><td data-l="Article"><b>${esc(l.ref)}</b></td><td data-l="Désignation">${esc(l.des)}</td><td data-l="Quantité" class="r">${ou(l.qty,nb)}</td>${suivi?`<td data-l="Livré" class="r livre">${livre(l)}</td>`:''}<td data-l="Prix unitaire HT" class="r">${ou(l.price,eur)}</td><td data-l="Prévue le">${ou(l.due,fc)}</td><td data-l="Statut" class="r">${statut(l)}</td></tr>`).join('')}</tbody></table>
+  ${o.total===null?'':`<p class="total" style="margin-top:20px"><span>Total HT</span><b class="num">${eur(o.total)}</b></p>`}`};
 // Compteurs par statut, qui servent aussi de filtre
 const COUL=['var(--blue)','var(--yellow)','var(--turquoise)','var(--ink)'];
-const puces=()=>{const n=v=>S.orders.filter(o=>v==='toutes'||String(o.st)===v).length;
- return`<div class="puces" id="puces" role="group" aria-label="Filtrer par statut">${[['toutes','Toutes'],...STEPS.map((s,i)=>[String(i),s]),...(S.orders.some(o=>o.st===null)?[['null','Autre']]:[])].map(([v,t])=>`<button id="fo-${v}" data-fo="${v}" aria-pressed="${S.filt.o===v}" ${v==='toutes'?'':`style="--c:${COUL[v]||'#8492a8'}"`}>${t} <b class="num">${n(v)}</b></button>`).join('')}</div>`};
+const cle=o=>o.partiel?'p':String(o.st);
+const puces=()=>{const n=v=>S.orders.filter(o=>v==='toutes'||cle(o)===v).length,si=(v,t)=>n(v)||S.filt.o===v?[[v,t]]:[];
+ return`<div class="puces" id="puces" role="group" aria-label="Filtrer par statut">${[['toutes','Toutes'],...STEPS.slice(0,2).map((s,i)=>[String(i),s]),...si('p','Livrée en partie'),...STEPS.slice(2).map((s,i)=>[String(i+2),s]),...si('null','Autre')].map(([v,t])=>`<button id="fo-${v}" data-fo="${v}" aria-pressed="${S.filt.o===v}" ${v==='toutes'?'':`style="--c:${v==='p'?'linear-gradient(90deg,var(--turquoise) 50%,#bdeae8 50%)':COUL[v]||'#8492a8'}"`}>${t} <b class="num">${n(v)}</b></button>`).join('')}</div>`};
 function liste(){const q=(S.draft.q||'').toLowerCase().trim();
- const l=S.orders.filter(o=>S.filt.o==='toutes'||S.filt.o===String(o.st)).filter(o=>!q||[o.id,o.po,o.ref,o.des].join(' ').toLowerCase().includes(q));
+ const l=S.orders.filter(o=>S.filt.o==='toutes'||S.filt.o===cle(o)).filter(o=>!q||[o.id,o.po,o.ref,o.des].join(' ').toLowerCase().includes(q));
  return l.length?`<div class="liste num${S.orders.some(o=>o.po)?'':' sansref'}"><div class="entete" aria-hidden="true"><span>Commande</span><span>Désignation</span><span class="po">Réf. achat</span><span>Livraison</span><span class="m">Total HT</span><span class="e">Statut</span></div>${l.map(o=>`<a class="order ${S.fresh==='o'+o.id?'fresh':''}" href="${lienCmd(o.id)}"><span class="n">${esc(o.id)}</span><span class="t" title="${esc(o.des)}">${esc(o.des)}${ou(o.qty,q=>` <em>× ${nb(q)}</em>`)}</span><span class="po">${esc(o.po||'')}</span><span class="l">${ou(o.due,fc)}</span><span class="m">${ou(montant(o),eur)}</span><span class="e">${statut(o)}</span></a>`).join('')}</div>`:'<p class="empty">Aucune commande ne correspond. Essayez un autre mot ou le filtre « Toutes ».</p>'}
 const total=()=>{if($('tot')){const n=+$('cc-qty').value||0;$('tot').textContent=eur(cents(n*art($('cc-ref').value)[2]))}};
 const lieu=()=>{const h=location.hash.slice(1),m=h.match(/^commande-(.+)$/);let id;try{id=m&&decodeURIComponent(m[1])}catch{}
@@ -165,7 +170,7 @@ function telecharger(id){const f=S.invoices.find(x=>x.id===+id),a=document.creat
 /* ---------- Test de liaison avec Sylob ---------- */
 const liaison=d=>{if(!d)return'';if(d.reglages)return`<h3>Réglages à ajouter dans Cloudflare</h3><ul>${d.reglages.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><h3>Réglages Sylob vus par l’application</h3>${d.vus.length?`<ul>${d.vus.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p>Aucun. S’ils sont déjà saisis, vérifiez qu’ils sont dans Settings, Variables and Secrets, et non dans la section Builds.</p>'}`;
  if(d.acces)return`<h3>Connexion refusée</h3><p>${esc(d.acces)}</p>`;
- return'<p>Connexion acceptée.</p>'+Object.entries(d.tests).map(([n,t])=>`<h3>Requête des ${n}</h3>${t.absente?'<p>Pas encore paramétrée. Ce n’est pas bloquant.</p>':t.erreur?`<p>${esc(t.erreur)}</p>`:`<p>${nb(t.nombre)}${t.suite?' premières':''} ligne${t.nombre>1?'s':''} reçue${t.nombre>1?'s':''}.</p>${t.nombre?`<p>${t.manquantes.length?'Colonnes manquantes : '+t.manquantes.map(esc).join(', '):'Toutes les colonnes attendues sont là.'}</p>${t.etats?.length?`<p>États trouvés, et étape affichée au client :</p><ul>${t.etats.map(([e,s])=>`<li>${esc(e)} : ${s===null?'<b>non reconnu</b>, affiché tel quel':STEPS[s]}</li>`).join('')}</ul>`:''}<details><summary>Première ligne reçue</summary><pre>${esc(JSON.stringify(t.exemple,null,2))}</pre></details>`:'<p>La requête ne renvoie rien : vérifiez ses critères.</p>'}`}`).join('')};
+ return'<p>Connexion acceptée.</p>'+Object.entries(d.tests).map(([n,t])=>`<h3>Requête des ${n}</h3>${t.absente?'<p>Pas encore paramétrée. Ce n’est pas bloquant.</p>':t.erreur?`<p>${esc(t.erreur)}</p>`:`<p>${nb(t.nombre)}${t.suite?' premières':''} ligne${t.nombre>1?'s':''} reçue${t.nombre>1?'s':''}.</p>${t.nombre?`<p>${t.manquantes.length?'Colonnes manquantes : '+t.manquantes.map(esc).join(', '):'Toutes les colonnes attendues sont là.'}</p>${t.utilisees?`<p>Colonnes utilisées : ${t.utilisees.map(esc).join(', ')||'aucune'}.</p><p>${t.lienCommandes?`${nb(t.rattachees)} ligne${t.rattachees>1?'s':''} rattachée${t.rattachees>1?'s':''} à une commande affichée.`:'<b>La requête des commandes ne donne pas IdentifiantInterneLigne</b> : ajoutez cette colonne pour faire le lien.'}</p>`:''}${t.etats?.length?`<p>États trouvés, et étape affichée au client :</p><ul>${t.etats.map(([e,s])=>`<li>${esc(e)} : ${s===null?'<b>non reconnu</b>, affiché tel quel':s==='p'?'Livrée en partie':STEPS[s]}</li>`).join('')}</ul>`:''}<details><summary>Première ligne reçue</summary><pre>${esc(JSON.stringify(t.exemple,null,2))}</pre></details>`:'<p>La requête ne renvoie rien : vérifiez ses critères.</p>'}`}`).join('')};
 const pageLiaison=()=>`<h3>Commandes affichées</h3><p>${sylob()?'Celles de Sylob, sur tous les appareils.':'Des données fictives.'}</p><button data-source="${sylob()?'fictif':'sylob'}">${sylob()?'Revenir aux données fictives':'Afficher les commandes Sylob'}</button><h3 style="margin-top:24px">Test</h3><p>Vérifie que l’application peut lire Sylob. Rien n’est modifié dans l’ERP.</p><button class="go" id="tester">Tester la liaison</button><div class="lien-res">${liaison(S.liaison)}</div>`;
 
 /* ---------- Actions ---------- */
