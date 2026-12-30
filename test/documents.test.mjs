@@ -18,6 +18,8 @@ const faux = http.createServer(async (q, r) => {
   if (chemin.includes('QRY_D')) return lignes(docs.map(([IdentifiantPiece, IdentifiantDocument, NomDocument]) => ({ IdentifiantPiece, IdentifiantDocument, NomDocument })));
   if (chemin === '/rest/v2/action/TEL/describe') return dire(200, { action: { type: 'TelechargementDocument' }, schema: { properties: { idDocument: { type: 'string' } } } });
   if (chemin === '/rest/v2/action/TEL/executeDownload') {
+    // Comme le vrai Sylob : un fichier n'est pas du JSON, l'appel doit accepter tous les formats
+    if (!/\*\/\*/.test(q.headers.accept)) return dire(406, {});
     const f = ged.get(JSON.parse(corps).idDocument);
     if (mode === 'panne') return dire(500, { errors: [{ message: 'com.sylob.interne' }] });
     r.writeHead(200, { 'content-type': 'application/pdf' }); return r.end(f);

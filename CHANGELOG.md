@@ -1,5 +1,8 @@
 # Versions
 
+## 2.0.1
+- Téléchargement d'un document : l'appel à Sylob accepte tous les formats de fichier. Sylob le refusait avec le code 406, car il n'acceptait que du JSON.
+
 ## 2.0.0
 - Documents Sylob des commandes, livraisons et factures (`SYLOB_REQUETE_DOCUMENTS`), dans le détail d'une commande et dans les onglets Livraisons et Factures. Le lien est reconnu par la valeur des identifiants.
 - Téléchargement d'un document (`SYLOB_ACTION_TELECHARGER`), seulement s'il est affiché dans l'espace client.
