@@ -240,7 +240,8 @@ const commentaireDe = (lignes, col, id) => lignesDe(lignes, id).map(l => texteSi
 async function appelerAction(env, nom, operation, corps, delai) {
   const code = env[nom].trim();
   if (!/^[\w-]+$/.test(code)) throw new Refus(nom + ' ne doit contenir que des lettres, chiffres, tirets et soulignés.');
-  const headers = { accept: 'application/json', authorization: 'Bearer ' + await jetonSylob(env, 'rest_write') };
+  // Sylob refuse d'envoyer un fichier (code 406) à un appel qui n'accepte que du JSON
+  const headers = { accept: operation === 'executeDownload' ? '*/*' : 'application/json', authorization: 'Bearer ' + await jetonSylob(env, 'rest_write') };
   if (corps) headers['content-type'] = 'application/json';
   const r = await joindre(`${adresse(env.SYLOB_URL, 'SYLOB_URL')}/rest/v2/action/${code}/${operation}`, { method: corps ? 'POST' : 'GET', headers, body: corps && JSON.stringify(corps) }, 'Sylob', delai);
   if (operation === 'executeDownload' && r.ok && !/json/.test(r.headers.get('content-type') || '')) return r;
