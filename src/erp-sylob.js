@@ -425,11 +425,22 @@ const extension = n => (n.match(/\.([a-z0-9]{1,5})$/i)?.[1] || '').toLowerCase()
 const nomPropre = v => String(v ?? '').normalize('NFC').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069;,:*?"<>|%#]/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '');
 
 // Seulement un document déjà affiché dans l'espace client : un identifiant deviné ne donne rien
+function fichierJson(d) {
+  const url = d.body?.file ?? d.file, i = typeof url === 'string' ? url.indexOf('base64,') : -1;
+  if (i < 0) throw new Refus('La réponse ne contient pas de fichier.', 502);
+  const tete = url.slice(0, i), t = atob(url.slice(i + 7)), octets = new Uint8Array(t.length);
+  for (let k = 0; k < t.length; k++) octets[k] = t.charCodeAt(k);
+  const nom = tete.match(/filename=([^;]+)/i)?.[1]?.replace(/[^\x20-\x7e]/g, '_');
+  return new Response(octets, { headers: { 'content-type': tete.match(/^data:([\w.+-]+\/[\w.+-]+)/)?.[1] || 'application/octet-stream', ...(nom && { 'content-disposition': `attachment; filename="${nom}"` }) } });
+}
 async function telechargerDocument(env, f) {
   const { S } = await lireEtat(env), d = S.docs && Object.values(S.docs).flatMap(t => Object.values(t)).flat().find(x => x.f === f);
   if (S.source !== 'sylob' || !d || !env.SYLOB_ACTION_TELECHARGER) throw new Refus('Document introuvable.', 404);
   const r = await appelerAction(env, 'SYLOB_ACTION_TELECHARGER', 'executeDownload', { idDocument: f }, DELAI_FICHIER).catch(async e => {
     if (e.detail) {
+      // Seconde voie de la documentation : le même fichier, en base64 dans du JSON
+      try { return fichierJson(await appelerAction(env, 'SYLOB_ACTION_TELECHARGER', 'execute', { idDocument: f }, DELAI_FICHIER)); }
+      catch (e2) { if (!(e2 instanceof Refus)) throw e2; e.detail += '\n\nSecond essai\n' + (e2.detail || e2.message) + '\n'; }
       const l = await requeteSylob(env, env.SYLOB_REQUETE_DOCUMENTS.trim()).then(x => x.lignes.find(l => Object.values(l).some(v => String(v ?? '').trim() === f))).catch(() => null);
       e.detail += `\nIdentifiant envoyé (idDocument) : ${f}${l ? `, lu dans la colonne ${Object.keys(l).filter(k => valeurs(l, k) === f).join(', ')}\nLigne de la requête des documents : ${JSON.stringify(l)}` : ''}`;
     }
