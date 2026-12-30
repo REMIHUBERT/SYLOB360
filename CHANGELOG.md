@@ -1,5 +1,9 @@
 # Versions
 
+## 1.6.0
+- Onglet Livraisons : la liste des bons de livraison Sylob, avec leurs commandes, articles et factures.
+- Recherche dans les livraisons et les factures, et liens entre commande, bon et facture.
+
 ## 1.5.0
 - Factures Sylob (`SYLOB_REQUETE_FACTURES`), reliées aux livraisons par l'identifiant de ligne de livraison : onglet Factures, avec l'état du règlement.
 - Dans le détail d'une commande, chaque livraison dit si elle est facturée, sur quelle facture, et si elle est réglée.

@@ -105,3 +105,4 @@ nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid 
 .suite ul{list-style:none;margin:0;padding:4px 14px;background:var(--pale);border-radius:10px}.suite li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 20px;padding:6px 0;font-size:15px}.suite li+li{border-top:1px solid var(--rule)}.fac{display:inline-flex;align-items:center;gap:8px}
 @media(min-width:601px){.serre th,.serre td{padding-block:8px}}
 @media(max-width:600px){.stack tr:has(+.suite){border:0;padding-bottom:0}.stack .suite td{display:block}.stack .suite td::before{content:none}}
+.qte{color:var(--soft)}.facs{display:inline-flex;flex-direction:column;align-items:flex-end;gap:4px}.serre td{vertical-align:top}
