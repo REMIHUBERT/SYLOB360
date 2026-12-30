@@ -111,3 +111,5 @@ nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid 
 .tools .tri{display:none}
 @media(max-width:600px){.tools .tri{display:block;flex:1 1 150px}.tools select{flex:1 1 130px}.tools input{flex-basis:100%}}
 .th i:empty{display:none}
+/* Commentaire de la commande */
+.com{margin-top:28px;max-width:760px}.com h2{margin-bottom:10px}.com .txt{white-space:pre-line;overflow-wrap:anywhere}.com>button{margin-top:12px}.com form{display:grid;gap:10px}.com textarea{resize:vertical}.com .alerte{margin:0}.com .alerte .txt{margin:6px 0}

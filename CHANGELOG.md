@@ -1,5 +1,11 @@
 # Versions
 
+## 1.8.0
+- Commentaire général de la commande affiché dans son détail, si la requête des commandes donne la colonne `CommentaireGeneral`.
+- Première écriture dans Sylob : le client peut modifier ce commentaire tant que la commande n'est pas livrée. Désactivé tant que le secret `SYLOB_ACTION_COMMENTAIRE` n'est pas ajouté.
+- Le commentaire est relu dans Sylob juste avant l'écriture : un texte changé entre-temps n'est pas écrasé sans prévenir. L'ancien texte, le nouveau et la date sont gardés dans l'application.
+- L'onglet Liaison vérifie l'action et montre les dernières modifications, sans rien écrire.
+
 ## 1.7.0
 - Commandes, livraisons et factures triées de la plus récente à la plus ancienne. Un clic sur un titre de colonne change le tri ; sur téléphone, une liste de choix.
 - Date de création des commandes affichée. Les 200 commandes gardées sont les plus récentes par date de création, et non par numéro.

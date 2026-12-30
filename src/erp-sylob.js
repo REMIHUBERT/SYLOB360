@@ -1,6 +1,7 @@
 /* =====================================================================
-   LECTURE DE SYLOB (API REST « Système d'information »)
-   Sert au test de liaison du volet ERP et à l'affichage des commandes, livraisons et factures.
+   LIAISON AVEC SYLOB
+   Lecture (API REST « Système d'information ») : test de liaison, commandes, livraisons et factures.
+   Écriture (API REST « Actions ») : le commentaire général d'une commande, et rien d'autre.
 
    Secrets attendus dans Cloudflare :
      SYLOB_URL                 adresse de la société, en https
@@ -9,6 +10,7 @@
      SYLOB_REQUETE_COMMANDES   code de la requête, par exemple QRY_00126
      SYLOB_REQUETE_LIVRAISONS  code de la requête (facultatif) : quantités et dates livrées
      SYLOB_REQUETE_FACTURES    code de la requête (facultatif)
+     SYLOB_ACTION_COMMENTAIRE  code de l'action (facultatif), par exemple Sylob_Action_049. Sans lui, aucune écriture.
    puis, selon l'accès :
      MyForterro    SYLOB_APPLICATION   identifiant de l'application Sylob appelée
      Cloud         SYLOB_POOL          adresse du pool (oauth2.pool.url)
@@ -39,17 +41,20 @@ async function joindre(url, options, quoi) {
   catch (e) { throw new Refus(e.name === 'TimeoutError' ? `${quoi} ne répond pas après 15 secondes.` : `${quoi} est injoignable. Vérifiez l’adresse.`, 502); }
 }
 
-let jeton = null;
-async function jetonSylob(brut) {
+let jetons = {};
+async function jetonSylob(brut, droit = 'rest_read') {
   // Un espace ou un retour à la ligne collé avec la valeur suffit à la faire refuser
   const env = Object.fromEntries(['SYLOB_POOL', 'SYLOB_APPLICATION', 'SYLOB_SOCIETE', 'SYLOB_IDENTIFIANT', 'SYLOB_SECRET'].map(k => [k, brut[k]?.trim()]));
   const cle = [env.SYLOB_POOL, env.SYLOB_APPLICATION, env.SYLOB_SOCIETE, env.SYLOB_IDENTIFIANT, env.SYLOB_SECRET].join('\n');
-  if (jeton?.cle === cle && jeton.fin > Date.now()) return jeton.valeur;
+  // Seul l'accès Cloud demande un droit d'écriture à part
+  if (env.SYLOB_APPLICATION) droit = 'rest_read';
+  const garde = jetons[droit];
+  if (garde?.cle === cle && garde.fin > Date.now()) return garde.valeur;
   const corps = new URLSearchParams({ grant_type: 'client_credentials' }), headers = { 'content-type': 'application/x-www-form-urlencoded' };
   if (env.SYLOB_APPLICATION) {
     corps.set('client_id', env.SYLOB_IDENTIFIANT); corps.set('client_secret', env.SYLOB_SECRET); corps.set('application', env.SYLOB_APPLICATION);
   } else {
-    corps.set('scope', `ClientExterne/rest_read ERP/${env.SYLOB_SOCIETE}`);
+    corps.set('scope', `ClientExterne/${droit} ERP/${env.SYLOB_SOCIETE}`);
     headers.authorization = 'Basic ' + btoa(`${env.SYLOB_IDENTIFIANT}:${env.SYLOB_SECRET}`);
   }
   const url = env.SYLOB_POOL ? adresse(env.SYLOB_POOL, 'SYLOB_POOL') : 'https://core.myforterro.com/connect/token';
@@ -58,8 +63,8 @@ async function jetonSylob(brut) {
   // Le motif est un mot-clé OAuth (invalid_client…), jamais une valeur saisie
   const motif = /^[a-z_]{1,40}$/.test(d.error) ? `, ${d.error}` : '';
   if (!r.ok || !d.access_token) throw new Refus(`${env.SYLOB_APPLICATION ? 'MyForterro' : 'Le service d’authentification'} refuse la connexion (code ${r.status}${motif}). Vérifiez l’identifiant, le secret et ${env.SYLOB_APPLICATION ? 'l’application appelée' : 'l’unité de persistance'}.`, 502);
-  jeton = { cle, valeur: d.access_token, fin: Date.now() + Math.max(60, (d.expires_in || 3600) - 300) * 1000 };
-  return jeton.valeur;
+  jetons[droit] = { cle, valeur: d.access_token, fin: Date.now() + Math.max(60, (d.expires_in || 3600) - 300) * 1000 };
+  return d.access_token;
 }
 
 // La documentation ne montre pas la réponse JSON : on cherche la liste où qu'elle soit
@@ -93,7 +98,7 @@ async function requeteSylob(env, code) {
     const r = await joindre(u, { headers: { accept: 'application/json', authorization: 'Bearer ' + await jetonSylob(env) } }, 'Sylob');
     if (r.status === 429) throw new Refus(`Sylob limite le nombre d’appels. Réessayez dans ${parseInt(r.headers.get('retry-after')) || 60} secondes.`, 502);
     if (r.status >= 300 && r.status < 400) throw new Refus('Sylob renvoie vers une autre page. Vérifiez SYLOB_URL.', 502);
-    if (r.status === 401) { jeton = null; throw new Refus('MyForterro accepte la connexion, mais Sylob la refuse (code 401). Vérifiez que SYLOB_URL et SYLOB_APPLICATION viennent de la même carte dans MyForterro, et que votre application a une autorisation sur cette société.', 502); }
+    if (r.status === 401) { jetons = {}; throw new Refus('MyForterro accepte la connexion, mais Sylob la refuse (code 401). Vérifiez que SYLOB_URL et SYLOB_APPLICATION viennent de la même carte dans MyForterro, et que votre application a une autorisation sur cette société.', 502); }
     if (r.status === 403) throw new Refus('Accès interdit (code 403). L’application doit avoir un rôle qui permet d’exécuter la requête. Si c’est le cas, vérifiez aussi la licence API.', 502);
     if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). Vérifiez le code de la requête.`, 502);
     let d; try { d = await r.json(); } catch { throw new Refus('La réponse de Sylob n’est pas au format attendu (JSON).', 502); }
@@ -218,6 +223,95 @@ async function lireFactures(env) {
   }
 }
 
+/* ---------- Écriture du commentaire général d'une commande ---------- */
+const COMMENTAIRE_MAX = 2000, ECRITURES_PAR_MINUTE = 10;
+const colonneCommentaire = lignes => trouver(lignes, [/comment.*general|general.*comment/], [/comment/, /ligne|intern|livr|article|fact/], [/^(note|observation)s?(generale?s?)?$/]);
+const colonneIdCommande = lignes => trouver(lignes, [/^id.*(commande|cde)/, /ligne|client|article|livr|fact/], [/^id(entifiant)?(interne|technique)?$/]);
+const texteSimple = v => String(v ?? '').replace(/\r\n?/g, '\n').trim();
+const lignesDe = (lignes, id) => lignes.filter(l => String(l.NumeroCommande ?? '').trim() === id);
+// La requête répète le commentaire sur chaque ligne de la commande
+const commentaireDe = (lignes, col, id) => lignesDe(lignes, id).map(l => texteSimple(l[col])).find(Boolean) || '';
+
+async function actionSylob(env, operation, corps) {
+  const code = env.SYLOB_ACTION_COMMENTAIRE.trim();
+  if (!/^[\w-]+$/.test(code)) throw new Refus('SYLOB_ACTION_COMMENTAIRE ne doit contenir que des lettres, chiffres, tirets et soulignés.');
+  const headers = { accept: 'application/json', authorization: 'Bearer ' + await jetonSylob(env, 'rest_write') };
+  if (corps) headers['content-type'] = 'application/json';
+  const r = await joindre(`${adresse(env.SYLOB_URL, 'SYLOB_URL')}/rest/v2/action/${code}/${operation}`, { method: corps ? 'POST' : 'GET', headers, body: corps && JSON.stringify(corps) }, 'Sylob');
+  const d = await r.json().catch(() => null), dit = [d?.errors, d?.status?.warnings, d?.status?.messages].flat().map(x => x?.message ?? x).filter(x => typeof x === 'string').join(' ').slice(0, 400);
+  if (r.status === 429) throw new Refus('Sylob limite le nombre d’appels. Réessayez dans une minute.', 502);
+  if (r.status === 401 || r.status === 403) { jetons = {}; throw new Refus(`Sylob refuse l’accès aux actions (code ${r.status}). Vérifiez que l’application a une licence de type « API » et un rôle qui permet l’écriture. ${dit}`.trim(), 502); }
+  if (r.status === 404) throw new Refus(`Sylob ne connaît pas l’action ${code}, ou l’élément à modifier (code 404). ${dit}`.trim(), 502);
+  if (!r.ok) throw new Refus(`Sylob répond une erreur (code ${r.status}). ${dit}`.trim(), 502);
+  // Une donnée verrouillée par un utilisateur de Sylob revient en 200, avec success à false
+  if (d?.status?.success !== true) throw new Refus(`Sylob n’a pas exécuté l’action. ${dit}`.trim(), 502);
+  return d;
+}
+// L'action décrit elle-même les champs qu'elle modifie : on y cherche le commentaire, sans supposer son nom
+async function champCommentaire(env) {
+  const d = await actionSylob(env, 'describe'), a = d.action || {}, champs = d.schema?.properties?.listeInstance?.items?.properties;
+  if (!champs?.identifiant || (a.type && a.type !== 'ModificationDonnee')) throw new Refus('Cette action n’est pas de type « Modification de données ».', 502);
+  if (!/commande/i.test(a.entity || '') || /achat|fourn/i.test(a.entity)) throw new Refus(`Cette action ne porte pas sur les commandes client (entité : ${a.entity || 'inconnue'}).`, 502);
+  const l = Object.entries(champs).filter(([k, v]) => k !== 'identifiant' && /comment/.test(nomSimple(k) + ' ' + nomSimple(v?.title)));
+  const general = l.filter(([k, v]) => /general/.test(nomSimple(k) + ' ' + nomSimple(v?.title))), choix = general.length ? general : l;
+  if (choix.length !== 1) throw new Refus(`${choix.length ? 'Plusieurs champs « commentaire » possibles' : 'Aucun champ « commentaire »'} dans cette action. Champs modifiables : ${Object.entries(champs).filter(([k]) => k !== 'identifiant').map(([k, v]) => v?.title ? `${v.title} (${k})` : k).join(', ') || 'aucun'}.`, 502);
+  const [cle, v] = choix[0];
+  if (v?.type && v.type !== 'string') throw new Refus(`Le champ ${cle} n’est pas un texte.`, 502);
+  return { cle, titre: v?.title || cle, entite: a.entity, identifiant: champs.identifiant.title || '', max: Math.min(v?.maxLength || COMMENTAIRE_MAX, COMMENTAIRE_MAX) };
+}
+// Lit la description de l'action, sans rien écrire
+async function testerEcriture(env, commandes) {
+  if (!env.SYLOB_ACTION_COMMENTAIRE) return { absente: true };
+  const lignes = commandes?.exemple ? [Object.fromEntries(commandes.recues.map(k => [k, '']))] : [];
+  const { results } = await env.DB.prepare('SELECT quand, commande, avant, apres, role, resultat FROM commentaires ORDER BY id DESC LIMIT 10').all();
+  const r = { colonne: colonneCommentaire(lignes), id: colonneIdCommande(lignes) || 'NumeroCommande', historique: results };
+  try { return { ...r, ...await champCommentaire(env) }; }
+  catch (e) { if (!(e instanceof Refus)) throw e; return { ...r, erreur: e.message }; }
+}
+
+async function ecrireCommentaire(env, id, b, role) {
+  if (!env.SYLOB_ACTION_COMMENTAIRE) throw new Refus('La modification du commentaire n’est pas activée.', 409);
+  if (typeof b.texte !== 'string' || typeof b.avant !== 'string') throw new Refus('Format refusé.');
+  const db = env.DB, texte = texteSimple(b.texte).replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ');
+  if (texte.length > COMMENTAIRE_MAX) throw new Refus(`Le commentaire est limité à ${COMMENTAIRE_MAX} caractères.`);
+  // Seulement une commande affichée dans l'espace client, et pas encore livrée
+  const { S } = await lireEtat(env), o = S.orders.find(x => String(x.id) === id);
+  if (S.source !== 'sylob' || !o) throw new Refus('Commande introuvable.', 404);
+  if (o.st !== 0 && o.st !== 1) throw new Refus('Le commentaire n’est plus modifiable : la commande est livrée, ou son état est inconnu.', 409);
+  const recents = await db.prepare('SELECT COUNT(*) AS n FROM commentaires WHERE quand > ?').bind(Date.now() - 60000).first();
+  if (recents.n >= ECRITURES_PAR_MINUTE) throw new Refus('Trop de modifications en peu de temps. Réessayez dans une minute.', 429);
+  // Relu dans Sylob juste avant d'écrire, pour ne pas écraser un texte changé entre-temps
+  const { lignes } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), col = colonneCommentaire(lignes), siennes = lignesDe(lignes, id);
+  if (!siennes.length) throw new Refus('Commande introuvable.', 404);
+  if (!col) throw new Refus('Il manque la colonne CommentaireGeneral dans la requête des commandes.', 409);
+  const avant = commentaireDe(lignes, col, id);
+  if (avant !== texteSimple(b.avant)) { await garderCommentaire(db, id, avant); throw new Refus('Le commentaire vient de changer dans Sylob. Relisez-le, puis enregistrez à nouveau.', 409); }
+  if (/<\/?[a-z][^>]*>/i.test(avant)) throw new Refus('Ce commentaire est mis en forme dans Sylob. Le modifier ici effacerait sa mise en forme.', 409);
+  if (avant === texte) return { change: false };
+  const champ = await champCommentaire(env);
+  if (texte.length > champ.max) throw new Refus(`Le commentaire est limité à ${champ.max} caractères.`);
+  const identifiant = String(siennes[0][colonneIdCommande(lignes)] ?? '').trim() || id;
+  // Noté avant l'envoi : une écriture dont la réponse se perd laisse quand même une trace
+  const { id: trace } = await db.prepare("INSERT INTO commentaires (quand, commande, avant, apres, role, resultat) VALUES (?, ?, ?, ?, ?, 'réponse inconnue') RETURNING id").bind(Date.now(), id, avant, texte, role).first();
+  const conclure = v => db.prepare('UPDATE commentaires SET resultat = ? WHERE id = ?').bind(v, trace).run();
+  try { await actionSylob(env, 'execute', { listeInstance: [{ identifiant, [champ.cle]: texte }] }); }
+  catch (e) {
+    if (e instanceof Refus && !/ne répond pas|injoignable/.test(e.message)) await conclure('refusé : ' + e.message);
+    else if (e instanceof Refus) e.message = 'Sylob n’a pas répondu à temps. Le commentaire a peut-être été enregistré : vérifiez dans quelques secondes.';
+    throw e;
+  }
+  await conclure('enregistré');
+  await garderCommentaire(db, id, texte);
+  return { change: true, avant, apres: texte, champ: champ.cle, identifiant };
+}
+// Affiche aussitôt le commentaire connu. La lecture suivante de Sylob fait foi.
+async function garderCommentaire(db, id, com) {
+  const l = await db.prepare('SELECT donnees FROM sylob WHERE id = 1').first(), d = JSON.parse(l?.donnees || '{}'), o = d.orders?.find(x => x.id === id);
+  if (!o || o.com === com) return;
+  o.com = com;
+  await db.batch([db.prepare('UPDATE sylob SET donnees = ? WHERE id = 1 AND donnees = ?').bind(JSON.stringify(d), l.donnees), db.prepare('UPDATE etat SET version = version + 1 WHERE id = 1')]);
+}
+
 async function testerSylob(env) {
   const reglages = manquesSylob(env);
   // Les noms seulement, jamais les valeurs : aide à repérer une faute de frappe
@@ -261,7 +355,7 @@ async function testerSylob(env) {
       };
     } catch (e) { if (!(e instanceof Refus)) throw e; tests[nom] = { erreur: e.message }; }
   }
-  return { tests };
+  return { tests, ecriture: await testerEcriture(env, tests.commandes) };
 }
 
 /* ---------- Commandes Sylob, au format des écrans ---------- */
@@ -310,7 +404,7 @@ function dateSylob(v) {
 }
 function commandesSylob(lignes, livraisons = null, parLivraison = null) {
   const par = new Map(), lien = livraisons && colonneLien(lignes);
-  const creation = trouver(lignes, [/^date.*crea/], [/^date.*(commande|cde)/, /livr|prev|demand|souhait/]), crees = new Map();
+  const comm = colonneCommentaire(lignes), creation = trouver(lignes, [/^date.*crea/], [/^date.*(commande|cde)/, /livr|prev|demand|souhait/]), crees = new Map();
   for (const l of lignes) {
     const id = String(l.NumeroCommande ?? '').trim();
     if (!id) continue;
@@ -335,7 +429,8 @@ function commandesSylob(lignes, livraisons = null, parLivraison = null) {
     const faites = ls.flatMap(l => l.livs.map(x => x.date)).filter(Boolean).sort();
     const dates = ls.filter(l => l.due && (st > 1 || !(l.st > 1))).map(l => l.due).sort();
     return {
-      id, cree: crees.get(id), partiel, part: partiel ? Math.round(ls.reduce((a, l) => a + part(l), 0) / ls.length * 100) : null, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
+      // com : commentaire général, null si la requête ne le donne pas
+      id, com: comm ? commentaireDe(lignes, comm, id) : null, cree: crees.get(id), partiel, part: partiel ? Math.round(ls.reduce((a, l) => a + part(l), 0) / ls.length * 100) : null, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
       des: ls[0].des + (ls.length > 1 ? ` et ${ls.length - 1} autre${ls.length > 2 ? 's' : ''} ligne${ls.length > 2 ? 's' : ''}` : ''),
       qty: ls.length === 1 ? ls[0].qty : null, due: (st > 1 ? faites.at(-1) || dates.at(-1) : dates[0]) || null,
       total: ls.every(l => l.qty !== null && l.price !== null) ? Math.round(ls.reduce((a, l) => a + l.qty * l.price, 0) * 100) / 100 : null,
@@ -389,5 +484,5 @@ async function lireEtat(env) {
   const quand = l.bon && l.bon < l.lu ? ` Dernière lecture réussie le ${new Date(l.bon).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}.` : '';
   // Avant la version 1.5.0, seule la liste des commandes était gardée
   const lu = JSON.parse(l.donnees || '[]'), { orders, invoices } = Array.isArray(lu) ? { orders: lu, invoices: null } : lu;
-  return { version, S: { ...S, orders, invoices: invoices || [], factures: !!invoices, quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
+  return { version, S: { ...S, orders, invoices: invoices || [], factures: !!invoices, ecriture: !!env.SYLOB_ACTION_COMMENTAIRE, quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
 }
