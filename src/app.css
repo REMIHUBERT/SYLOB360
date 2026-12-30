@@ -32,7 +32,7 @@ main{padding:clamp(18px,2vw,28px) clamp(16px,3vw,40px) 72px;max-width:1240px}
 .st{display:inline-block;white-space:nowrap;padding:3px 12px;border-radius:300px;font-weight:600;font-size:14px;line-height:1.4;background:#e3e6ec;color:var(--ink)}
 .st.long{white-space:normal;border-radius:10px;text-align:left}
 .sp{background:linear-gradient(90deg,var(--turquoise) var(--p),#bdeae8 var(--p))}
-.livre small{display:block;font-size:14px;color:var(--soft)}.reste{color:var(--red);font-weight:600;font-size:14px;margin-left:4px}
+.reste{color:var(--red);font-weight:600;font-size:14px;margin-left:4px}
 .s0{background:var(--blue);color:#fff}.s1{background:var(--yellow)}.s2{background:var(--turquoise)}.s3{background:var(--ink);color:#fff}.st.non{background:var(--red);color:#fff}
 .puces{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .puces button{display:flex;align-items:center;gap:8px;padding:6px 13px;border-color:var(--rule);background:var(--bg);color:var(--ink)}
@@ -100,3 +100,8 @@ body:has(.porte){background:var(--tint)}.porte{max-width:440px;margin:12vh auto 
 @media(max-width:420px){.tabs{gap:14px}}
 nav a[hidden]{display:none}.alerte{background:var(--tint);border-left:4px solid var(--red);padding:12px 16px;margin-bottom:20px}#pb h3{margin-bottom:6px}#pb [data-source]{margin-top:10px}
 @media(min-width:900px){.stack .r+td,.stack .r+th{padding-left:28px}}
+/* Livraisons d'une ligne, avec leur facture et son règlement */
+.stack tr:has(+.suite) td{border-bottom:0;padding-bottom:4px}.stack .suite td{padding-top:0;text-align:left}
+.suite ul{list-style:none;margin:0;padding:4px 14px;background:var(--pale);border-radius:10px}.suite li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 20px;padding:6px 0;font-size:15px}.suite li+li{border-top:1px solid var(--rule)}.fac{display:inline-flex;align-items:center;gap:8px}
+@media(min-width:601px){.serre th,.serre td{padding-block:8px}}
+@media(max-width:600px){.stack tr:has(+.suite){border:0;padding-bottom:0}.stack .suite td{display:block}.stack .suite td::before{content:none}}

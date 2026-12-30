@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const { classerEtat, commandesSylob, etatLigne, deballer, propre, lignesSylob, livraisonsParLigne, colonnesLivraison } = new Function(readFileSync(new URL('../src/erp-sylob.js', import.meta.url), 'utf8') + ';return { classerEtat, commandesSylob, etatLigne, deballer, propre, lignesSylob, livraisonsParLigne, colonnesLivraison };')();
+const { classerEtat, commandesSylob, etatLigne, deballer, propre, lignesSylob, livraisonsParLigne, colonnesLivraison, facturesSylob, reglement, assembler } = new Function(readFileSync(new URL('../src/erp-sylob.js', import.meta.url), 'utf8') + ';return { classerEtat, commandesSylob, etatLigne, deballer, propre, lignesSylob, livraisonsParLigne, colonnesLivraison, facturesSylob, reglement, assembler };')();
 
 test('classement des états', () => {
   for (const [e, st] of [['Saisie', 0], ['Lancée', 1], ['En production', 1], ['Partiellement livrée', 1], ['À livrer', 1], ['Livrée', 2], ['À facturer', 2], ['Facturée', 3], ['Annulée', null], ['Z9', null], ['', null]]) assert.equal(classerEtat(e), st, e);
@@ -50,5 +50,21 @@ test('livraisons partielles : quantités, reste et dates par ligne', () => {
   assert.equal(commandesSylob([c('1', '30', { EtatLivraison: 'Terminée' })], livs)[0].st, 2);
 });
 test('colonnes de la requête des livraisons reconnues par leur nom', () => {
-  assert.deepEqual(colonnesLivraison([{ IdentifiantInterneLigne: 1, QuantiteCommandee: 1, QuantiteResteALivrer: 1, 'Quantité_livrée': 1, DateLivraisonPrevue: 1, DateLivraison: 1, NumeroLigneLivraison: 1, NumeroBL: 1 }]), { lien: 'IdentifiantInterneLigne', quantite: 'Quantité_livrée', date: 'DateLivraison', numero: 'NumeroBL' });
+  assert.deepEqual(colonnesLivraison([{ IdentifiantInterneLigne: 1, QuantiteCommandee: 1, QuantiteResteALivrer: 1, 'Quantité_livrée': 1, DateLivraisonPrevue: 1, DateLivraison: 1, NumeroLigneLivraison: 1, NumeroBL: 1 }]), { lien: 'IdentifiantInterneLigne', quantite: 'Quantité_livrée', date: 'DateLivraison', numero: 'NumeroBL', ligne: null });
+});
+
+test('factures reliées aux livraisons, avec leur règlement', () => {
+  const livs = livraisonsParLigne([['1', 'L1', '10'], ['1', 'L2', '20'], ['2', 'L3', '30']].map(([c, l, q]) => ({ IdentifiantInterneLigne: c, IdentifiantInterneLigneLivraison: l, QuantiteLivree: q, DateLivraison: '10/07/2026', NumeroLivraison: 'B' + l })));
+  const f = (n, l, t, r) => ({ NumeroFacture: n, IdentifiantInterneLigneLivraison: l, IdentifiantInterneLigneFacture: 'z', DateFacture: '12/07/2026', DateEcheance: '12/08/2026', MontantHT: t, Reglee: r });
+  const lire = x => { const { liste, parLivraison } = facturesSylob(x), c = (id, n) => ({ ...reelle, NumeroCommande: n, IdentifiantInterneLigne: id, Quantite: '30' }); return assembler(commandesSylob([c('1', 'C1'), c('2', 'C2')], livs, parLivraison), liste); };
+  let r = lire([f('F1', 'L1', '100', 'Vrai'), f('F1', 'L3', '50,5', 'Vrai')]);
+  assert.deepEqual(r.invoices, [{ id: 'F1', date: '2026-07-12', due: '2026-08-12', ht: 150.5, ttc: null, reg: 2, regTxt: 'Vrai', cdes: ['C2', 'C1'] }]);
+  // C1 : une livraison sur deux est facturée ; C2 : tout est facturé
+  assert.deepEqual(r.orders.map(o => [o.id, o.st, o.lignes[0].livs.map(x => x.fac)]), [['C2', 3, [['F1']]], ['C1', 2, [['F1'], []]]]);
+  // Total de facture répété sur chaque ligne : compté une fois
+  assert.equal(lire([f('F1', 'L1', '100', 'Vrai'), f('F1', 'L2', '100', 'Vrai')]).invoices[0].ht, 100);
+  assert.equal(assembler([], null).invoices, null);
+});
+test('règlement reconnu', () => {
+  for (const [v, r] of [['Vrai', 2], ['Réglée', 2], ['Soldée', 2], ['Terminée', 2], ['Faux', 0], ['Non réglée', 0], ['À régler', 0], ['En attente', 0], ['Non commencée', 0], ['Partiellement réglée', 1], ['Zz', null], ['', null]]) assert.equal(reglement(v), r, v);
 });
