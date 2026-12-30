@@ -166,7 +166,7 @@ export default {
       if (url.pathname !== '/') return versPage('/');
       return html(role ? APP_HTML : pageConnexion());
     } catch (e) {
-      if (e instanceof Refus) return json({ erreur: e.message }, e.statut);
+      if (e instanceof Refus) return json({ erreur: e.message, detail: e.detail }, e.statut);
       console.error(e);
       const t = 'Une erreur est survenue. Réessayez dans un instant.';
       return estApi ? json({ erreur: t }, 500) : html(page('Erreur', `<h1>Erreur</h1><p>${t}</p>`), 500);
