@@ -1,5 +1,11 @@
 # Versions
 
+## 2.0.0
+- Documents Sylob des commandes, livraisons et factures (`SYLOB_REQUETE_DOCUMENTS`), dans le détail d'une commande et dans les onglets Livraisons et Factures. Le lien est reconnu par la valeur des identifiants.
+- Téléchargement d'un document (`SYLOB_ACTION_TELECHARGER`), seulement s'il est affiché dans l'espace client.
+- Dépôt de documents sur une commande (`SYLOB_ACTION_TELEVERSER`) : 10 Mo au plus, types courants. Le numéro de commande est ajouté devant le nom, car Sylob refuse deux documents du même nom.
+- L'onglet Liaison vérifie la requête et les deux actions, et montre les derniers dépôts.
+
 ## 1.9.0
 - Commentaire visible et modifiable depuis la liste des commandes : une colonne sur grand écran, un bouton et une ligne sous la commande sur écran étroit.
 - La recherche trouve aussi un mot du commentaire, et la liste peut être triée par commentaire.

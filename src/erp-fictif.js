@@ -216,8 +216,8 @@ function erpFictif(db) {
       return modifier(S => { S.source = b.source; });
     },
     // Écritures faites dans le vrai ERP : seulement notées dans le journal
-    noterEcriture(txt, req, data) {
-      return modifier(S => { noter(S, 'ecrit', txt, req, data); S.sc[9] = 1; });
+    noterEcriture(txt, req, data, etape = 9) {
+      return modifier(S => { noter(S, 'ecrit', txt, req, data); S.sc[etape] = 1; });
     },
     remettreAZero() {
       return modifier(S => { const n = depart(S.names, S.source); for (const k in S) delete S[k]; Object.assign(S, n); });
