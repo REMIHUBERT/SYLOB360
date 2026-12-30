@@ -1,5 +1,10 @@
 # Versions
 
+## 1.7.0
+- Commandes, livraisons et factures triées de la plus récente à la plus ancienne. Un clic sur un titre de colonne change le tri ; sur téléphone, une liste de choix.
+- Date de création des commandes affichée. Les 200 commandes gardées sont les plus récentes par date de création, et non par numéro.
+- Un message signale une requête de commandes trop longue pour être lue en entier.
+
 ## 1.6.0
 - Onglet Livraisons : la liste des bons de livraison Sylob, avec leurs commandes, articles et factures.
 - Recherche dans les livraisons et les factures, et liens entre commande, bon et facture.

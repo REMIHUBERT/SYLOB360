@@ -310,10 +310,11 @@ function dateSylob(v) {
 }
 function commandesSylob(lignes, livraisons = null, parLivraison = null) {
   const par = new Map(), lien = livraisons && colonneLien(lignes);
+  const creation = trouver(lignes, [/^date.*crea/], [/^date.*(commande|cde)/, /livr|prev|demand|souhait/]), crees = new Map();
   for (const l of lignes) {
     const id = String(l.NumeroCommande ?? '').trim();
     if (!id) continue;
-    if (!par.has(id)) par.set(id, []);
+    if (!par.has(id)) { par.set(id, []); crees.set(id, dateSylob(l[creation])); }
     const qty = nombreSylob(l.Quantite);
     const e = preciser(etatLigne(l), l, qty, livraisons && (livraisons.get(String(l[lien] ?? '').trim()) || []));
     // fac : factures de cette livraison, null si la requête ne permet pas de le savoir
@@ -334,13 +335,14 @@ function commandesSylob(lignes, livraisons = null, parLivraison = null) {
     const faites = ls.flatMap(l => l.livs.map(x => x.date)).filter(Boolean).sort();
     const dates = ls.filter(l => l.due && (st > 1 || !(l.st > 1))).map(l => l.due).sort();
     return {
-      id, partiel, part: partiel ? Math.round(ls.reduce((a, l) => a + part(l), 0) / ls.length * 100) : null, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
+      id, cree: crees.get(id), partiel, part: partiel ? Math.round(ls.reduce((a, l) => a + part(l), 0) / ls.length * 100) : null, po: ls[0].po, ref: ls.map(l => l.ref).join(' '), st, etat: [...new Set(ls.map(l => l.etat).filter(Boolean))].join(', '),
       des: ls[0].des + (ls.length > 1 ? ` et ${ls.length - 1} autre${ls.length > 2 ? 's' : ''} ligne${ls.length > 2 ? 's' : ''}` : ''),
       qty: ls.length === 1 ? ls[0].qty : null, due: (st > 1 ? faites.at(-1) || dates.at(-1) : dates[0]) || null,
       total: ls.every(l => l.qty !== null && l.price !== null) ? Math.round(ls.reduce((a, l) => a + l.qty * l.price, 0) * 100) / 100 : null,
       lignes: ls, docs: [],
     };
-  }).sort((a, b) => b.id.localeCompare(a.id, 'fr', { numeric: true })).slice(0, COMMANDES_MAX);
+    // Les plus récentes d'abord, avant de couper la liste
+  }).sort((a, b) => (b.cree || '').localeCompare(a.cree || '') || b.id.localeCompare(a.id, 'fr', { numeric: true })).slice(0, COMMANDES_MAX);
 }
 
 // Une facture peut couvrir plusieurs commandes, retrouvées par les livraisons
@@ -364,9 +366,9 @@ async function rafraichirSylob(env) {
   try {
     const m = manquesSylob(env);
     if (m.length) throw new Refus('Des réglages Sylob manquent dans Cloudflare.');
-    const { lignes } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), [lv, fa] = await Promise.all([lireLivraisons(env, lignes), lireFactures(env)]);
+    const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), [lv, fa] = await Promise.all([lireLivraisons(env, lignes), lireFactures(env)]);
     donnees = JSON.stringify(assembler(commandesSylob(lignes, lv.livraisons, fa.parLivraison), fa.liste));
-    erreur = [lv.souci, fa.souci].filter(Boolean).join(' ') || null;
+    erreur = [suite && 'Commandes incomplètes : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.', lv.souci, fa.souci].filter(Boolean).join(' ') || null;
     bon = Date.now();
   } catch (e) {
     if (!(e instanceof Refus)) console.error(e);

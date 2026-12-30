@@ -68,3 +68,10 @@ test('factures reliées aux livraisons, avec leur règlement', () => {
 test('règlement reconnu', () => {
   for (const [v, r] of [['Vrai', 2], ['Réglée', 2], ['Soldée', 2], ['Terminée', 2], ['Faux', 0], ['Non réglée', 0], ['À régler', 0], ['En attente', 0], ['Non commencée', 0], ['Partiellement réglée', 1], ['Zz', null], ['', null]]) assert.equal(reglement(v), r, v);
 });
+
+test('commandes de la plus récente à la plus ancienne, par date de création', () => {
+  const c = (n, d) => ({ ...reelle, NumeroCommande: n, DateCreationCommande: d });
+  assert.deepEqual(commandesSylob([c('CC9', '02/06/2026'), c('CC1', '15/12/2026'), c('CC5', '02/06/2026'), c('CC7', '')]).map(o => [o.id, o.cree]), [['CC1', '2026-12-15'], ['CC9', '2026-06-02'], ['CC5', '2026-06-02'], ['CC7', null]]);
+  const l = Array.from({ length: 250 }, (_, i) => c('CC' + (1000 - i), i < 249 ? '01/01/2026' : '01/12/2026'));
+  assert.equal(commandesSylob(l)[0].id, 'CC751');
+});
