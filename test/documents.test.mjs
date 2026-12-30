@@ -32,6 +32,8 @@ const faux = http.createServer(async (q, r) => {
   if (chemin === '/rest/v2/action/DEP/execute' && mode === 'panne') return dire(500, { errors: [{ message: 'Indisponible', detail: 'Panne GED' }] });
   if (chemin === '/rest/v2/action/DEP/execute') {
     const b = JSON.parse(corps), [, type, nom, contenu] = b.file.match(/^data:([^;]+);charset=UTF-8;filename=([^;]+);base64,(.*)$/s);
+    // Comme le vrai Sylob : un accent dans le nom fait échouer le dépôt
+    if (/[^\x20-\x7e]/.test(nom)) return dire(500, { errors: [{ detail: 'java.nio.file.InvalidPathException' }] });
     if (docs.some(d => d[2] === nom)) return dire(400, { errors: [{ message: `Un document portant le nom de "${nom}" existe déjà.` }] });
     recus.push({ ...b, file: undefined, type, nom, octets: Buffer.from(contenu, 'base64') });
     docs.push([b.idInstanceEntite, 'ged-n' + recus.length, nom]); return dire(200, { status: { success: true } });
@@ -80,11 +82,16 @@ test('dépôt : rattaché à la commande, contenu intact, visible aussitôt', as
   const r = await client.deposer('C2', 'C:\\dossier\\Plan été; v2.pdf', contenu);
   assert.equal(r.statut, 200, r.erreur);
   const [d] = recus;
-  assert.deepEqual([d.idInstanceEntite, d.type, d.nom], ['cde-0002', 'application/pdf', 'C2_Plan été v2.pdf']);
+  assert.deepEqual([d.idInstanceEntite, d.type, d.nom], ['cde-0002', 'application/pdf', 'C2_Plan ete v2.pdf']);
   assert.ok(d.octets.equals(Buffer.from(contenu)));
-  assert.deepEqual(r.S.docs.c.C2.map(x => x.nom), ['C2_Plan été v2.pdf']);
+  assert.deepEqual(r.S.docs.c.C2.map(x => x.nom), ['C2_Plan ete v2.pdf']);
   const { fichiers } = await erp.api('erp/liaison', {});
   assert.deepEqual([fichiers.historique[0].resultat, fichiers.historique[0].role, fichiers.televerser.id], ['déposé', 'client', 'IdentifiantCommande']);
+});
+test('dépôt : accents et caractères spéciaux retirés du nom', async () => {
+  const noms = ['Carton_Endommagé_FNC.png', 'Pièce n°3 – cœur d’hélice.pdf', 'Plan e\u0301te\u0301.pdf', '图纸.pdf'];
+  for (const n of noms) { const r = await client.deposer('C2', n, 'x'); assert.equal(r.statut, 200, r.erreur); }
+  assert.deepEqual(recus.splice(-4).map(x => x.nom), ['C2_Carton_Endommage_FNC.png', "C2_Piece n_3 - coeur d'helice.pdf", 'C2_Plan ete.pdf', 'C2___.pdf']);
 });
 test('dépôt : doublon, type, taille, commande inconnue et envoi d’un autre site refusés', async () => {
   const n = recus.length;

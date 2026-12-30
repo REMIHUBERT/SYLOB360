@@ -462,6 +462,8 @@ function base64(octets) {
   let t = ''; for (let i = 0; i < octets.length; i += 32766) t += btoa(String.fromCharCode(...octets.subarray(i, i + 32766)));
   return t;
 }
+// Le serveur Sylob refuse un nom de fichier accentué (InvalidPathException) : on n'envoie que des caractères simples
+const nomSansAccent = v => nomPropre(v.replace(/œ/g, 'oe').replace(/Œ/g, 'OE').replace(/æ/g, 'ae').replace(/Æ/g, 'AE').replace(/ß/g, 'ss').replace(/[’‘]/g, "'").replace(/[–—]/g, '-').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '_'));
 async function deposerDocument(env, id, req, role) {
   if (!env.SYLOB_ACTION_TELEVERSER) throw new Refus('Le dépôt de documents n’est pas activé.', 409);
   let nom; try { nom = nomPropre(decodeURIComponent(req.headers.get('x-nom') || '')); } catch { throw new Refus('Nom de fichier refusé.'); }
@@ -481,7 +483,7 @@ async function deposerDocument(env, id, req, role) {
   if (!siennes.length) throw new Refus('Commande introuvable.', 404);
   if (!interne) throw new Refus('Il manque la colonne IdentifiantCommande dans la requête des commandes.', 502);
   // Sylob refuse deux documents du même nom, toutes commandes confondues : le numéro de commande les distingue
-  const complet = nom.startsWith(id) ? nom : `${nomPropre(id)}_${nom}`;
+  const complet = nomSansAccent(nom.startsWith(id) ? nom : `${id}_${nom}`);
   const corps = { idInstanceEntite: interne, ...(depot.nature && env.SYLOB_NATURE_DOCUMENT && { idNatureDocument: env.SYLOB_NATURE_DOCUMENT.trim() }), file: `data:${TYPES[ext]};charset=UTF-8;filename=${complet};base64,${base64(octets)}` };
   const { id: trace } = await db.prepare("INSERT INTO depots (quand, commande, nom, taille, role, resultat) VALUES (?, ?, ?, ?, ?, 'réponse inconnue') RETURNING id").bind(Date.now(), id, complet, octets.length, role).first();
   const conclure = v => db.prepare('UPDATE depots SET resultat = ? WHERE id = ?').bind(v, trace).run();
