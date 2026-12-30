@@ -1,5 +1,10 @@
 # Versions
 
+## 1.3.0
+- Liste des commandes condensée, une ligne par commande, avec un statut coloré au bout. Même statut au bout de chaque ligne d'article.
+- Compteurs colorés par statut, qui filtrent la liste d'un clic.
+- Logo et charte graphique Sylob Forterro. Le thème sombre est retiré.
+
 ## 1.2.2
 - Lecture du format réel de Sylob, où chaque ligne est dans un bloc `ligneResultatWS`.
 - L'étape d'une commande peut venir de trois colonnes : `EtatProduction` (Vrai : terminée), `EtatLivraison` et `EtatFacturation`. Une commande revue (`RevueCommande`) est « En production », sauf si la requête donne une colonne `ProductionLancee`, qui est alors prioritaire. `LigneCommande` est accepté pour `NumeroLigne`.

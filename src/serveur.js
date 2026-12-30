@@ -61,8 +61,8 @@ async function connexion(req, env) {
   return versPage('/', { 'set-cookie': `session=${corps}.${await signer(env, corps)}; Path=/; Max-Age=${duree}; HttpOnly; Secure; SameSite=Lax` });
 }
 
-const page = (titre, corps) => `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${titre}</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@700&display=swap"><link rel="stylesheet" href="/app.css"></head><body><main class="porte">${corps}</main></body></html>`;
-const pageConnexion = err => page('Connexion', `<h1>Espace client</h1><form method="post" action="/connexion"><label>Code d’accès<input name="code" type="password" required autofocus autocomplete="current-password"${err ? ' aria-describedby="err" aria-invalid="true"' : ''}></label>${err ? `<p class="late" id="err" role="alert">${err}</p>` : ''}<button class="go">Entrer</button></form><p class="note">Démonstration : entreprises, commandes et montants sont fictifs. Version ${VERSION}.</p>`);
+const page = (titre, corps) => `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${titre}</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@400;600;700&display=swap"><link rel="stylesheet" href="/app.css"><link rel="icon" href="/icone.svg"></head><body><main class="porte"><img class="logo" src="/logo.svg" alt="Sylob Forterro" width="180" height="59">${corps}</main></body></html>`;
+const pageConnexion = err => page('Connexion', `<h1>Espace client</h1><form method="post" action="/connexion"><label>Code d’accès<input name="code" type="password" required autofocus autocomplete="current-password"${err ? ' aria-describedby="err" aria-invalid="true"' : ''}></label>${err ? `<p class="late" id="err" role="alert">${err}</p>` : ''}<button class="go">Entrer</button></form><p class="note">Application de démonstration. Version ${VERSION}.</p>`);
 const pageReglage = manque => page('Réglages à terminer', `<h1>Réglages à terminer</h1><p>L’application est en ligne. Il manque encore, dans Cloudflare :</p><ul>${manque.map(m => `<li>${m}</li>`).join('')}</ul><p>Rechargez ensuite cette page.</p>`);
 function manques(env) {
   const l = [];
@@ -122,6 +122,8 @@ export default {
     const url = new URL(req.url), estApi = url.pathname.startsWith('/api/');
     try {
       if (url.pathname === '/app.css') return rep(APP_CSS, 'text/css');
+      if (url.pathname === '/logo.svg') return rep(LOGO, 'image/svg+xml');
+      if (url.pathname === '/icone.svg') return rep(ICONE, 'image/svg+xml');
       if (url.pathname === '/app.js') return rep(APP_JS, 'text/javascript');
       const m = manques(env);
       if (m.length) return estApi ? json({ erreur: 'Réglages à terminer.' }, 503) : html(pageReglage(m), 503);
