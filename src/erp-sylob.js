@@ -1,7 +1,6 @@
 /* =====================================================================
    LECTURE DE SYLOB (API REST « Système d'information »)
-   Sert au test de liaison du volet ERP et à l'affichage des commandes.
-   Les factures ne sont lues que par le test pour l'instant.
+   Sert au test de liaison du volet ERP et à l'affichage des commandes, livraisons et factures.
 
    Secrets attendus dans Cloudflare :
      SYLOB_URL                 adresse de la société, en https
@@ -20,7 +19,6 @@
    ===================================================================== */
 const COLONNES = {
   commandes: ['NumeroCommande', 'NumeroLigne', 'ReferenceAchat', 'CodeArticle', 'Designation', 'Quantite', 'PrixUnitaireHT', 'DateLivraison', 'Etat'],
-  factures: ['NumeroFacture', 'NumeroCommande', 'DateFacture', 'DateEcheance', 'TotalHT', 'TotalTTC', 'Reglee'],
 };
 const PAGES_MAX = 5, DELAI = 15000;
 
@@ -121,6 +119,7 @@ const colonnesLivraison = lignes => ({
   quantite: trouver(lignes, [/^(quantite|qte|qt).*livr/, /reste|alivrer|nonlivr/], [/^(quantite|qte)$/]),
   date: trouver(lignes, [/^date.*(livr|exped|bl$)/, /prev|demand|souhait/], [/^date/, /prev|demand|souhait|commande/]),
   numero: trouver(lignes, [/^(numero|num|n|code|reference).*(livraison|bl|bonlivr)/, /ligne|commande/]),
+  ligne: trouver(lignes, [/^id.*ligne.*(livr|bl)/], [/^id.*(livr|bl)/, /commande|cde/]),
 });
 const ATTENDUES = { lien: 'IdentifiantInterneLigne', quantite: 'QuantiteLivree', date: 'DateLivraison' };
 // Identifiant de ligne de commande → livraisons de cette ligne, de la plus ancienne à la plus récente
@@ -130,7 +129,7 @@ function livraisonsParLigne(lignes) {
     const id = String(l[c.lien] ?? '').trim();
     if (!id) continue;
     if (!par.has(id)) par.set(id, []);
-    par.get(id).push({ qty: nombreSylob(l[c.quantite]), date: dateSylob(l[c.date]), num: String(l[c.numero] ?? '') });
+    par.get(id).push({ id: String(l[c.ligne] ?? '').trim(), qty: nombreSylob(l[c.quantite]), date: dateSylob(l[c.date]), num: String(l[c.numero] ?? '') });
   }
   for (const v of par.values()) v.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   return par;
@@ -153,25 +152,103 @@ async function lireLivraisons(env, commandes) {
   }
 }
 
+/* ---------- Factures, rattachées aux lignes de livraison ---------- */
+const codeFactures = env => env.SYLOB_REQUETE_FACTURES || env[Object.keys(env).find(k => /^SYLOB_REQUETE.*FACT/i.test(k))];
+const colonnesFacture = lignes => ({
+  lien: trouver(lignes, [/^id.*ligne.*(livr|bl)/], [/^id.*(livr|bl)/, /commande|cde|fact/], [/^id.*interne.*ligne/, /fact|commande|cde/]),
+  numero: trouver(lignes, [/^(numero|num|n|code|reference)?(de|dela)?fact/, /ligne|regl/]),
+  date: trouver(lignes, [/^date.*fact/, /echeance|regl/], [/^date/, /echeance|regl|pai|livr|commande/]),
+  echeance: trouver(lignes, [/^date.*echeance|^echeance/]),
+  ht: trouver(lignes, [/(total|montant|net).*ht/, /unitaire|prix|regl|reste/]),
+  ttc: trouver(lignes, [/ttc/, /unitaire|prix|regl|reste/]),
+  regle: trouver(lignes, [/regl|pay|sold|acquit/, /montant|reste|date|mode|condition|delai|echeance|type|total/]),
+  commande: trouver(lignes, [/^(numero|num|n|code).*(commande|cde)/, /ligne/]),
+});
+const manquesFacture = c => [[c.lien, 'IdentifiantLigneLivraison'], [c.numero, 'NumeroFacture'], [c.date, 'DateFacture'], [c.ht || c.ttc, 'TotalHT ou TotalTTC'], [c.regle, 'Reglee']].filter(([v]) => !v).map(([, n]) => n);
+// 0 : à régler, 1 : réglée en partie, 2 : réglée, null : valeur inconnue, affichée telle quelle
+const REGLES_REGLEMENT = [[/partiel|cours/, 1], [/^non|^pas|faux|aucun|attente|^a |impay|^0$/, 0], [/termin|total|complet|sold|vrai|oui|regl|pay|acquit|^1$/, 2]];
+const reglement = v => REGLES_REGLEMENT.find(([m]) => m.test(sansAccent(v)))?.[1] ?? null;
+// La requête donne une ligne par ligne de facture : le montant est soit celui de la ligne, à additionner,
+// soit le total de la facture, répété. Un total répété est identique sur toutes les lignes d'une même facture.
+function montantAdditionne(groupes, col) {
+  if (!col) return false;
+  return /ligne/.test(nomSimple(col)) || groupes.some(g => new Set(g.map(l => String(l[col]))).size > 1);
+}
+function facturesSylob(lignes) {
+  const c = colonnesFacture(lignes), par = new Map(), parLivraison = c.lien ? new Map() : null;
+  for (const l of lignes) {
+    const id = String(l[c.numero] ?? '').trim();
+    if (id) par.has(id) ? par.get(id).push(l) : par.set(id, [l]);
+  }
+  const groupes = [...par.values()], somme = { ht: montantAdditionne(groupes, c.ht), ttc: montantAdditionne(groupes, c.ttc) };
+  const montant = (g, k) => {
+    const v = c[k] ? g.map(l => nombreSylob(l[c[k]])) : [null];
+    return somme[k] ? (v.includes(null) ? null : Math.round(v.reduce((a, x) => a + x, 0) * 100) / 100) : v[0];
+  };
+  const liste = [...par].map(([id, g]) => {
+    const r = g.map(l => reglement(l[c.regle])), textes = [...new Set(g.map(l => String(l[c.regle] ?? '')).filter(Boolean))];
+    const f = { id, date: dateSylob(g[0][c.date]), due: dateSylob(g[0][c.echeance]), ht: montant(g, 'ht'), ttc: montant(g, 'ttc'),
+      reg: r.includes(null) ? null : r.every(x => x === r[0]) ? r[0] : 1, regTxt: textes.join(', '),
+      cdes: [...new Set(g.map(l => String(l[c.commande] ?? '').trim()).filter(Boolean))] };
+    if (parLivraison) for (const l of g) {
+      const lien = String(l[c.lien] ?? '').trim();
+      if (!lien) continue;
+      if (!parLivraison.has(lien)) parLivraison.set(lien, []);
+      if (!parLivraison.get(lien).includes(f)) parLivraison.get(lien).push(f);
+    }
+    return f;
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id, 'fr', { numeric: true }));
+  return { liste, parLivraison, somme };
+}
+// Renvoie { liste, parLivraison, souci }. Sans facturation lisible, on ne dit jamais « non facturée »
+async function lireFactures(env) {
+  const code = codeFactures(env);
+  if (!code) return { liste: null, parLivraison: null, souci: null };
+  try {
+    const { lignes, suite } = await requeteSylob(env, code.trim());
+    if (!lignes.length) return { liste: [], parLivraison: new Map(), souci: null };
+    const c = colonnesFacture(lignes);
+    if (!c.numero) throw new Refus('il manque la colonne NumeroFacture dans leur requête.');
+    const { liste, parLivraison } = facturesSylob(lignes);
+    if (suite) return { liste, parLivraison: null, souci: 'Factures incomplètes : leur requête renvoie trop de lignes. Limitez-la, par exemple aux derniers mois.' };
+    return { liste, parLivraison, souci: parLivraison ? null : 'Facturation par livraison non affichée : il manque la colonne IdentifiantLigneLivraison dans la requête des factures.' };
+  } catch (e) {
+    if (!(e instanceof Refus)) throw e;
+    return { liste: null, parLivraison: null, souci: 'Factures non affichées : ' + e.message };
+  }
+}
+
 async function testerSylob(env) {
   const reglages = manquesSylob(env);
   // Les noms seulement, jamais les valeurs : aide à repérer une faute de frappe
   if (reglages.length) return { reglages, vus: Object.keys(env).filter(k => /sylob/i.test(k)).sort() };
   try { await jetonSylob(env); } catch (e) { if (!(e instanceof Refus)) throw e; return { acces: e.message }; }
   const tests = {};
-  let lienCommandes = null, idsCommandes = new Set();
-  for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['livraisons', env.SYLOB_REQUETE_LIVRAISONS], ['factures', env.SYLOB_REQUETE_FACTURES]]) {
+  let lienCommandes = null, idsCommandes = new Set(), lienLivraisons = null, idsLivraisons = new Set();
+  for (const [nom, code] of [['commandes', env.SYLOB_REQUETE_COMMANDES], ['livraisons', env.SYLOB_REQUETE_LIVRAISONS], ['factures', codeFactures(env)]]) {
     if (!code) { tests[nom] = { absente: true }; continue; }
     try {
       const { lignes, suite } = await requeteSylob(env, code.trim());
       const recues = [...new Set(lignes.flatMap(Object.keys))];
       if (nom === 'livraisons') {
         const c = colonnesLivraison(lignes);
+        if (lienLivraisons = c.ligne) idsLivraisons = new Set(lignes.map(l => String(l[c.ligne] ?? '').trim()).filter(Boolean));
         tests[nom] = {
           nombre: lignes.length, suite, recues, exemple: lignes[0],
           manquantes: lignes.length ? Object.keys(ATTENDUES).filter(k => !c[k]).map(k => ATTENDUES[k]) : [],
-          utilisees: Object.values(c).filter(Boolean), lienCommandes: !!lienCommandes,
+          utilisees: Object.values(c).filter(Boolean), lien: lienCommandes ? null : 'IdentifiantInterneLigne dans la requête des commandes', a: 'commande',
           rattachees: lignes.filter(l => idsCommandes.has(String(l[c.lien] ?? '').trim())).length,
+        };
+        continue;
+      }
+      if (nom === 'factures') {
+        const c = colonnesFacture(lignes), { somme } = facturesSylob(lignes);
+        tests[nom] = {
+          nombre: lignes.length, suite, recues, exemple: lignes[0], manquantes: lignes.length ? manquesFacture(c) : [],
+          utilisees: Object.values(c).filter(Boolean), lien: lienLivraisons ? null : 'l’identifiant de ligne de livraison dans la requête des livraisons', a: 'livraison',
+          rattachees: lignes.filter(l => idsLivraisons.has(String(l[c.lien] ?? '').trim())).length,
+          somme: !!(c.ttc ? somme.ttc : somme.ht),
+          reglements: c.regle ? [...new Set(lignes.map(l => String(l[c.regle] ?? '')))].slice(0, 20).map(v => [v, reglement(v)]) : [],
         };
         continue;
       }
@@ -231,17 +308,20 @@ function dateSylob(v) {
   if ((m = t.match(/^(\d\d)\/(\d\d)\/(\d{4})/))) return `${m[3]}-${m[2]}-${m[1]}`;
   return /^\d{12,13}$/.test(t) ? new Date(+t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }) : null;
 }
-function commandesSylob(lignes, livraisons = null) {
+function commandesSylob(lignes, livraisons = null, parLivraison = null) {
   const par = new Map(), lien = livraisons && colonneLien(lignes);
   for (const l of lignes) {
     const id = String(l.NumeroCommande ?? '').trim();
     if (!id) continue;
     if (!par.has(id)) par.set(id, []);
     const qty = nombreSylob(l.Quantite);
+    const e = preciser(etatLigne(l), l, qty, livraisons && (livraisons.get(String(l[lien] ?? '').trim()) || []));
+    // fac : factures de cette livraison, null si la requête ne permet pas de le savoir
+    e.livs = e.livs.map(({ id, ...x }) => ({ ...x, fac: parLivraison && id ? (parLivraison.get(id) || []).map(f => f.id) : null }));
+    if (e.st === 2 && e.livs.length && e.livs.every(x => x.fac?.length)) e.st = 3;
     par.get(id).push({
       n: String(l.NumeroLigne ?? ''), po: String(l.ReferenceAchat ?? ''), ref: String(l.CodeArticle ?? ''), des: String(l.Designation ?? '') || String(l.CodeArticle ?? '') || 'Article',
-      qty, price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison),
-      ...preciser(etatLigne(l), l, qty, livraisons && (livraisons.get(String(l[lien] ?? '').trim()) || [])),
+      qty, price: nombreSylob(l.PrixUnitaireHT), due: dateSylob(l.DateLivraison), ...e,
     });
   }
   return [...par].map(([id, ls]) => {
@@ -263,6 +343,14 @@ function commandesSylob(lignes, livraisons = null) {
   }).sort((a, b) => b.id.localeCompare(a.id, 'fr', { numeric: true })).slice(0, COMMANDES_MAX);
 }
 
+// Une facture peut couvrir plusieurs commandes, retrouvées par les livraisons
+const FACTURES_MAX = 300;
+function assembler(orders, liste) {
+  const cdes = new Map((liste || []).map(f => [f.id, new Set(f.cdes)]));
+  for (const o of orders) for (const l of o.lignes) for (const x of l.livs) for (const id of x.fac || []) cdes.get(id)?.add(o.id);
+  return { orders, invoices: liste && liste.slice(0, FACTURES_MAX).map(f => ({ ...f, cdes: [...cdes.get(f.id)] })) };
+}
+
 // Relit Sylob au plus toutes les 10 secondes, tous écrans confondus : l'API est limitée en nombre d'appels
 async function rafraichirSylob(env) {
   const db = env.DB, t = Date.now();
@@ -276,9 +364,9 @@ async function rafraichirSylob(env) {
   try {
     const m = manquesSylob(env);
     if (m.length) throw new Refus('Des réglages Sylob manquent dans Cloudflare.');
-    const { lignes } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), { livraisons, souci } = await lireLivraisons(env, lignes);
-    donnees = JSON.stringify(commandesSylob(lignes, livraisons));
-    erreur = souci;
+    const { lignes } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), [lv, fa] = await Promise.all([lireLivraisons(env, lignes), lireFactures(env)]);
+    donnees = JSON.stringify(assembler(commandesSylob(lignes, lv.livraisons, fa.parLivraison), fa.liste));
+    erreur = [lv.souci, fa.souci].filter(Boolean).join(' ') || null;
     bon = Date.now();
   } catch (e) {
     if (!(e instanceof Refus)) console.error(e);
@@ -297,5 +385,7 @@ async function lireEtat(env) {
   const { version } = e.results[0], S = JSON.parse(e.results[0].donnees), l = c.results[0] || {};
   if (S.source !== 'sylob') return { version, S };
   const quand = l.bon && l.bon < l.lu ? ` Dernière lecture réussie le ${new Date(l.bon).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}.` : '';
-  return { version, S: { ...S, orders: JSON.parse(l.donnees || '[]'), invoices: [], quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
+  // Avant la version 1.5.0, seule la liste des commandes était gardée
+  const lu = JSON.parse(l.donnees || '[]'), { orders, invoices } = Array.isArray(lu) ? { orders: lu, invoices: null } : lu;
+  return { version, S: { ...S, orders, invoices: invoices || [], factures: !!invoices, quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
 }

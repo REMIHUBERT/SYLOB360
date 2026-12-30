@@ -55,7 +55,7 @@ test('Cloud : lecture, pages suivantes et colonnes manquantes', async () => {
   assert.deepEqual(tests.commandes.manquantes, []);
   assert.deepEqual(tests.commandes.etats, [['Lancée', 1], ['Livrée', 2]]);
   assert.equal(tests.factures.nombre, 1);
-  assert.ok(tests.factures.manquantes.includes('TotalTTC') && !tests.factures.manquantes.includes('NumeroFacture'));
+  assert.ok(tests.factures.manquantes.includes('TotalHT ou TotalTTC') && !tests.factures.manquantes.includes('NumeroFacture'));
 });
 test('MyForterro : application appelée transmise', async () => {
   vus.length = 0;
@@ -71,7 +71,7 @@ test('les écrans affichent les commandes Sylob, en lecture seule', async () => 
   const { S, version } = await api('erp/source', { source: 'sylob' });
   assert.ok(version > avant.version);
   assert.deepEqual(S.orders.map(o => [o.id, o.st, o.total, o.due]), [['C2', 2, 7, '2027-01-04'], ['C1', 1, 7, '2027-01-04']]);
-  assert.equal(S.invoices.length + S.quotes.length, 0);
+  assert.deepEqual([S.factures, S.invoices.map(f => f.id), S.quotes.length], [true, ['F1'], 0]);
   vus.length = 0;
   await Promise.all([api('etat'), api('etat'), api('etat')]);
   assert.equal(vus.length, 0, 'pas de nouvel appel à Sylob avant 10 secondes');

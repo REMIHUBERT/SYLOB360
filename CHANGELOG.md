@@ -1,5 +1,10 @@
 # Versions
 
+## 1.5.0
+- Factures Sylob (`SYLOB_REQUETE_FACTURES`), reliées aux livraisons par l'identifiant de ligne de livraison : onglet Factures, avec l'état du règlement.
+- Dans le détail d'une commande, chaque livraison dit si elle est facturée, sur quelle facture, et si elle est réglée.
+- Une ligne entièrement livrée dont toutes les livraisons sont facturées passe à « Facturée ».
+
 ## 1.4.0
 - Livraisons partielles, y compris à la ligne : nouveau secret facultatif `SYLOB_REQUETE_LIVRAISONS`, relié aux commandes par `IdentifiantInterneLigne`.
 - Nouveau statut « Livrée en partie », avec la quantité livrée, le reste et chaque livraison dans le détail de la commande.
