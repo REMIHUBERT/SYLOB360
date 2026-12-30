@@ -13,7 +13,7 @@ const faux = http.createServer(async (q, r) => {
   const chemin = new URL(q.url, 'http://x').pathname, dire = (s, o) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, lignes = l => dire(200, { resultatQueryWS: l.map(ligneResultatWS => ({ ligneResultatWS })) });
   if (chemin === '/token') return dire(200, { access_token: 'J', expires_in: 3600 });
   if (chemin.includes('QRY_C')) return lignes(['C1', 'C2'].map((n, i) => ({ NumeroCommande: n, IdentifiantCommande: 'cde-000' + (i + 1), IdentifiantInterneLigne: 'lc-000' + (i + 1), NumeroLigne: '1', CodeArticle: 'X', Designation: 'Pièce', Quantite: '2', PrixUnitaireHT: '3', DateLivraison: '04/01/2027', Etat: 'Lancée' })));
-  if (chemin.includes('QRY_L')) return lignes([{ IdentifiantLivraison: 'liv-0001', IdentifiantLigneLivraison: 'll-0001', IdentifiantInterneLigne: 'lc-0001', NumeroLivraison: 'BL1', QuantiteLivree: '1', DateLivraison: '01/12/2026' }]);
+  if (chemin.includes('QRY_L')) return lignes([{ IdentifiantInterneLivraisonClient: 'liv-0001', IdentifiantInterneCommandeLivraison: 'cde-0001', IdentifiantLigneLivraison: 'll-0001', IdentifiantInterneLigne: 'lc-0001', NumeroLivraison: 'BL1', QuantiteLivree: '1', DateLivraison: '01/12/2026' }]);
   if (chemin.includes('QRY_F')) return lignes([{ IdentifiantFacture: 'fac-0001', IdentifiantLigneLivraison: 'll-0001', NumeroFacture: 'F1', DateFacture: '02/12/2026', TotalHT: '3', Reglee: 'Faux' }]);
   if (chemin.includes('QRY_D')) return lignes(docs.map(([IdentifiantPiece, IdentifiantDocument, NomDocument]) => ({ IdentifiantInterneDocument: IdentifiantDocument, IdentifiantInterneCommandeOUFactureOULivraison: IdentifiantPiece, NomDocument })));
   if (chemin === '/rest/v2/action/TEL/describe') return dire(200, { action: { type: 'TelechargementDocument' }, schema: { properties: { idDocument: { type: 'string' } } } });
@@ -112,6 +112,7 @@ test('dépôt refusé par Sylob : détail complet pour le présentateur seulemen
 test('dépôt : 10 Mo acceptés', async () => { assert.equal((await client.deposer('C1', 'grand.pdf', new Uint8Array(10485760))).statut, 200); assert.equal(recus.at(-1).octets.length, 10485760); });
 test('test de liaison : lien, comptes et actions', async () => {
   const { tests, fichiers } = await erp.api('erp/liaison', {});
+  assert.deepEqual([tests.documents.documents.colonnes.b, tests.documents.documents.perdus, tests.documents.documents.perdu.NomDocument], [['IdentifiantInterneLivraisonClient', 'IdentifiantLigneLivraison'], 1, 'Secret.pdf']);
   assert.deepEqual(tests.documents.documents.liens, ['IdentifiantInterneCommandeOUFactureOULivraison']);
   assert.deepEqual([tests.documents.documents.b, tests.documents.documents.f, fichiers.telecharger.bon], [1, 1, true]);
 });
