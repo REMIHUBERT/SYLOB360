@@ -1,5 +1,10 @@
 # Versions
 
+## 2.1.0
+- Les requêtes et les actions Sylob se choisissent dans l'onglet Liaison, sans passer par Cloudflare. Chaque code est essayé avant d'être enregistré. Les secrets Cloudflare existants restent valables tant qu'aucun choix ne les remplace.
+- Deux requêtes « catalogue » facultatives remplissent les listes de choix.
+- L'adresse, l'identifiant et le secret de Sylob restent dans Cloudflare.
+
 ## 2.0.3
 - Dépôt d'un document : les accents et caractères spéciaux sont retirés du nom envoyé, car Sylob refusait le fichier (code 500). Le contenu ne change pas.
 - Documents de livraison : l'identifiant du bon est reconnu même si le nom de sa colonne cite aussi le client ou la commande. L'onglet Liaison montre les colonnes reconnues et un exemple de document sans pièce.

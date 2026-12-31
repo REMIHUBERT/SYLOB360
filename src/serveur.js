@@ -85,7 +85,8 @@ async function discret(role, texte, fn) {
 }
 const morceau = v => { try { return decodeURIComponent(v); } catch { throw new Refus('Adresse inconnue.', 404); } };
 
-async function api(req, env, url, role) {
+async function api(req, envCloudflare, url, role) {
+  const env = await avecChoix(envCloudflare);
   const erp = connecteur(env), p = url.pathname.slice(5);
   if (req.method === 'GET' && p === 'etat') {
     const { version, S } = await lireEtat(env);
@@ -114,6 +115,11 @@ async function api(req, env, url, role) {
   if (p.startsWith('erp/') && role !== 'erp') throw new Refus('Réservé au côté ERP.', 403);
 
   if (p === 'erp/liaison') return json(await testerSylob(env));
+  if (p === 'erp/catalogue') return json({ usages: await catalogueSylob(envCloudflare) });
+  if (p === 'erp/choix') {
+    const refus = await garderChoix(envCloudflare, b.choix), { version, S } = await lireEtat(await avecChoix(envCloudflare));
+    return json({ version, role, S: vuePour(role, S), resultat: { refus, usages: await catalogueSylob(envCloudflare) } });
+  }
 
   if (p === 'erp/source') {
     await env.DB.prepare('DELETE FROM sylob').run();

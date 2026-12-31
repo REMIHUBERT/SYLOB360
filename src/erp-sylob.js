@@ -16,6 +16,8 @@
      SYLOB_ACTION_TELECHARGER  code de l'action (facultatif) : télécharger un document de la GED
      SYLOB_ACTION_TELEVERSER   code de l'action (facultatif) : déposer un document sur une commande
      SYLOB_NATURE_DOCUMENT     identifiant de la nature donnée aux documents déposés (facultatif)
+   Les codes SYLOB_REQUETE_… et SYLOB_ACTION_… se choisissent aussi dans l'onglet Liaison. Ce choix, gardé
+   dans la base D1, passe avant le secret Cloudflare.
    puis, selon l'accès :
      MyForterro    SYLOB_APPLICATION   identifiant de l'application Sylob appelée
      Cloud         SYLOB_POOL          adresse du pool (oauth2.pool.url)
@@ -654,7 +656,7 @@ async function rafraichirSylob(env) {
   let donnees = l.donnees, erreur = null, bon = l.bon;
   try {
     const m = manquesSylob(env);
-    if (m.length) throw new Refus('Des réglages Sylob manquent dans Cloudflare.');
+    if (m.length) throw new Refus('Des réglages Sylob manquent. L’onglet Liaison, côté ERP, dit lesquels.');
     const { lignes, suite } = await requeteSylob(env, env.SYLOB_REQUETE_COMMANDES.trim()), [lv, fa] = await Promise.all([lireLivraisons(env, lignes), lireFactures(env)]);
     const doc = await lireDocuments(env, { commandes: lignes, livraisons: lv.lignes, factures: fa.lignes });
     donnees = JSON.stringify({ ...assembler(commandesSylob(lignes, lv.livraisons, fa.parLivraison), fa.liste), docs: doc.docs });
@@ -680,4 +682,83 @@ async function lireEtat(env) {
   // Avant la version 1.5.0, seule la liste des commandes était gardée
   const lu = JSON.parse(l.donnees || '[]'), { orders, invoices, docs } = Array.isArray(lu) ? { orders: lu, invoices: null } : lu;
   return { version, S: { ...S, orders, invoices: invoices || [], factures: !!invoices, ecriture: !!env.SYLOB_ACTION_COMMENTAIRE, docs: docs || null, telecharger: !!env.SYLOB_ACTION_TELECHARGER, deposer: !!env.SYLOB_ACTION_TELEVERSER, quotes: [], alerte: l.erreur ? l.erreur + quand : l.donnees ? null : 'Première lecture de Sylob en cours.' } };
+}
+
+/* ---------- Choix des requêtes et des actions, dans l'onglet Liaison ---------- */
+// Seulement des codes : l'adresse, l'identifiant et le secret restent dans Cloudflare
+const USAGES = {
+  SYLOB_REQUETE_COMMANDES: ['requete', 'Commandes'],
+  SYLOB_REQUETE_LIVRAISONS: ['requete', 'Livraisons'],
+  SYLOB_REQUETE_FACTURES: ['requete', 'Factures'],
+  SYLOB_REQUETE_DOCUMENTS: ['requete', 'Documents'],
+  SYLOB_ACTION_COMMENTAIRE: ['action', 'Modifier le commentaire', /modif/],
+  SYLOB_ACTION_TELECHARGER: ['action', 'Télécharger un document', /telecharg/],
+  SYLOB_ACTION_TELEVERSER: ['action', 'Déposer un document', /televers/],
+  SYLOB_CATALOGUE_REQUETES: ['catalogue', 'Liste des requêtes'],
+  SYLOB_CATALOGUE_ACTIONS: ['catalogue', 'Liste des actions'],
+};
+async function lireChoix(db) {
+  const l = await db.prepare("SELECT valeur FROM reglages WHERE nom = 'choix_sylob'").first(), d = JSON.parse(l?.valeur || '{}');
+  return Object.fromEntries(Object.entries(d).filter(([k, v]) => k in USAGES && v));
+}
+const avecChoix = async env => ({ ...env, ...await lireChoix(env.DB) });
+
+function lignesCatalogue(lignes) {
+  const code = trouver(lignes, [/^code/, /type|entite|nature/], [/^(id|identifiant|numero|num)/, /type|entite|interne|technique/], [/code/, /type|entite|nature/]);
+  if (lignes.length && !code) throw new Refus('Il manque la colonne Code dans cette liste.');
+  const reste = lignes.map(l => Object.fromEntries(Object.entries(l).filter(([k]) => k !== code)));
+  const c = { libelle: trouver(reste, [/^(libelle|nom|intitule|designation|titre)/, /type|entite/], [/^description/]), type: trouver(reste, [/type/, /^id/]), entite: trouver(reste, [/entite/, /^id/]) };
+  const vus = new Set();
+  return lignes.map(l => ({ code: valeurs(l, code), libelle: valeurs(l, c.libelle), type: valeurs(l, c.type), entite: valeurs(l, c.entite) }))
+    .filter(x => /^[\w-]+$/.test(x.code) && !vus.has(x.code) && vus.add(x.code)).sort((a, b) => (a.libelle || a.code).localeCompare(b.libelle || b.code, 'fr'));
+}
+// Ce que l'écran de choix affiche. La valeur d'un secret Cloudflare n'est jamais envoyée, seulement son existence.
+async function catalogueSylob(envCloudflare) {
+  const env = await avecChoix(envCloudflare), choix = await lireChoix(env.DB), listes = {}, erreurs = {};
+  await Promise.all([['requete', 'SYLOB_CATALOGUE_REQUETES'], ['action', 'SYLOB_CATALOGUE_ACTIONS']].map(async ([genre, nom]) => {
+    if (!env[nom]) return;
+    try { const { lignes, suite } = await requeteSylob(env, env[nom].trim()); listes[genre] = lignesCatalogue(lignes); if (suite) erreurs[nom] = 'Liste incomplète : elle renvoie trop de lignes.'; }
+    catch (e) { if (!(e instanceof Refus)) throw e; erreurs[nom] = e.message; }
+  }));
+  return Object.entries(USAGES).map(([nom, [genre, titre, type]]) => {
+    const l = listes[genre] || [], bons = type ? l.filter(x => type.test(sansAccent(x.type + ' ' + (x.type ? '' : x.libelle)))) : l;
+    return { nom, genre, titre, code: choix[nom] || '', cloudflare: !!(nom === 'SYLOB_REQUETE_FACTURES' ? codeFactures(envCloudflare) : envCloudflare[nom]), options: bons.length ? bons : l, erreur: erreurs[nom] || '' };
+  });
+}
+// Essaie le code avant de le garder. Rien n'est écrit dans Sylob.
+async function verifierChoix(env, nom, code) {
+  const e = { ...env, [nom]: code }, souci = s => { if (s) throw new Refus(s[0].toUpperCase() + s.slice(1)); };
+  if (nom === 'SYLOB_ACTION_COMMENTAIRE') return champCommentaire(e);
+  if (nom === 'SYLOB_ACTION_TELECHARGER') return decrireTelechargement(e);
+  if (nom === 'SYLOB_ACTION_TELEVERSER') return decrireDepot(e);
+  if (nom === 'SYLOB_REQUETE_LIVRAISONS') return lireLivraisons(e, []).then(r => souci(!r.livraisons && r.souci));
+  if (nom === 'SYLOB_REQUETE_FACTURES') return lireFactures(e).then(r => souci(!r.liste && r.souci));
+  const { lignes } = await requeteSylob(e, code);
+  if (nom.startsWith('SYLOB_CATALOGUE')) return lignesCatalogue(lignes);
+  if (nom === 'SYLOB_REQUETE_COMMANDES' && lignes.length && !lignes.some(l => l.NumeroCommande)) throw new Refus('Cette requête ne donne pas de colonne NumeroCommande.');
+  if (nom === 'SYLOB_REQUETE_DOCUMENTS' && lignes.length && !colonnesDocument(lignes, reperes({})).fichier) throw new Refus('Cette requête ne donne pas l’identifiant des documents.');
+}
+// Garde les choix valables, et renvoie le motif des autres
+async function garderChoix(envCloudflare, demande) {
+  if (!demande || typeof demande !== 'object' || Object.keys(demande).some(k => !(k in USAGES) || typeof demande[k] !== 'string')) throw new Refus('Format refusé.');
+  const db = envCloudflare.DB, env = await avecChoix(envCloudflare), choix = await lireChoix(db), refus = {};
+  const m = manquesSylob({ ...env, SYLOB_REQUETE_COMMANDES: 'x' });
+  if (m.length) throw new Refus('Il manque d’abord dans Cloudflare : ' + m.join(', ') + '.');
+  await jetonSylob(env);
+  let change = false;
+  for (const [nom, v] of Object.entries(demande)) {
+    const code = v.trim();
+    if (code === (choix[nom] || '')) continue;
+    try {
+      if (code && !/^[\w-]{1,80}$/.test(code)) throw new Refus('Un code ne contient que des lettres, chiffres, tirets et soulignés.');
+      if (code) await verifierChoix(env, nom, code);
+      if (code) choix[nom] = code; else delete choix[nom];
+      change = true;
+    } catch (e) { if (!(e instanceof Refus)) throw e; refus[nom] = e.message; }
+  }
+  if (change) await db.batch([
+    db.prepare("INSERT INTO reglages VALUES ('choix_sylob', ?1) ON CONFLICT(nom) DO UPDATE SET valeur = ?1").bind(JSON.stringify(choix)),
+    db.prepare('UPDATE sylob SET lu = 0 WHERE id = 1'), db.prepare('UPDATE etat SET version = version + 1 WHERE id = 1'),
+  ]);
+  return refus;
 }
