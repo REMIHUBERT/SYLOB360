@@ -13,7 +13,7 @@ Démonstration d'un espace client relié à un ERP : commandes, factures, chiffr
 |---|---|
 | `MOT_DE_PASSE` | Secret obligatoire, 10 caractères au moins. Code des présentateurs, volet ERP compris. |
 | `CODE_CLIENT` | Secret facultatif, 6 caractères au moins. Accès invité, espace client seul. |
-| `SYLOB_…` | Secrets de la liaison Sylob, listés en tête de `src/erp-sylob.js`. |
+| `SYLOB_…` | Secrets de la liaison Sylob, listés en tête de `src/erp-sylob.js`. Les codes de requête et d'action peuvent aussi se choisir dans l'onglet Liaison. |
 
 Les saisir dans **Settings**, **Variables and Secrets**, avec le type **Secret**. Les variables de la section **Builds** ne servent qu'à la mise en ligne : l'application ne les voit pas.
 
